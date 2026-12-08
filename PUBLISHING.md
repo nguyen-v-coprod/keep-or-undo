@@ -18,7 +18,7 @@ The extension ID is `nguyen-v.keep-or-undo`. It is published to two stores:
      npx ovsx create-namespace nguyen-v -p <open-vsx-token>
      ```
 
-3. **GitHub**: push this repository to <https://github.com/nguyen-v-coprod/agent-change-review> (public). The store page links to it, and relative links in the README resolve against it.
+3. **GitHub**: push this repository to <https://github.com/nguyen-v-coprod/keep-or-undo> (public). The store page links to it, and relative links in the README resolve against it.
 
 Turn on two-factor sign-in for the Microsoft, GitHub and Eclipse accounts. Anyone who can sign in there, or holds a token, can ship an update to every user, and this extension edits their agent settings. Never commit a token.
 

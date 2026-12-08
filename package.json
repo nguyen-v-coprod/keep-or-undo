@@ -9,12 +9,12 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/nguyen-v-coprod/agent-change-review.git"
+    "url": "https://github.com/nguyen-v-coprod/keep-or-undo.git"
   },
   "bugs": {
-    "url": "https://github.com/nguyen-v-coprod/agent-change-review/issues"
+    "url": "https://github.com/nguyen-v-coprod/keep-or-undo/issues"
   },
-  "homepage": "https://github.com/nguyen-v-coprod/agent-change-review#readme",
+  "homepage": "https://github.com/nguyen-v-coprod/keep-or-undo#readme",
   "galleryBanner": {
     "color": "#1e1e1e",
     "theme": "dark"
