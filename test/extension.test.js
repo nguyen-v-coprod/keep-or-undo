@@ -213,6 +213,9 @@ test('the files panel: Cursor-style rows, safe names, and only messages about fi
   assert.match(view.webview.html, /Content-Security-Policy" content="default-src 'none'; style-src 'nonce-[^']+'; script-src 'nonce-[^']+';"/);
   assert.ok(!/https?:/.test(view.webview.html.replace(/http-equiv/g, '')), 'no remote resources');
   assert.strictEqual(view.webview.options.enableCommandUris, false);
+  // Both lists fold like a dropdown, and say so to screen readers.
+  for (const id of ['foldFiles', 'foldCps']) assert.match(view.webview.html, new RegExp(`id="${id}" aria-expanded="true"`));
+  assert.match(view.webview.html, /vscode\.setState\(/, 'folded or not is remembered');
   // A file whose name is HTML: it travels as data (rendered with textContent), never as markup.
   const evil = path.join(workspace, '<img src=x onerror=alert(1)>.js');
   fs.writeFileSync(evil, 'a\n'); store.capture(evil, 's'); fs.writeFileSync(evil, 'a\nb\nc\n');
@@ -355,6 +358,36 @@ test('a file with changes opened as a plain editor (Explorer, Quick Open) become
     assert.strictEqual(diff[2].fsPath, f);
   } finally {
     vscode.window.tabGroups.all = groups;
+  }
+});
+
+test('in a diff editor that is not ours (Source Control, Claude Code), our green is not painted over its own', async () => {
+  const f = path.join(workspace, 'scm.c');
+  fs.writeFileSync(f, 'a\n'); store.capture(f, 's'); fs.writeFileSync(f, 'a\nb\n');
+  const painted = [];
+  const doc = { uri: Uri.file(f), lineCount: 2, lineAt: (i) => ({ range: { end: { character: 1 } }, text: '' }), getText: () => 'a\nb\n', isDirty: false };
+  const editor = { document: doc, viewColumn: 1, setDecorations: (type, ranges) => painted.push(ranges.length), selection: null, revealRange() {} };
+  const diff = new vscode.TabInputTextDiff();
+  diff.original = { scheme: 'git', fsPath: f, toString: () => `git:${f}` };
+  diff.modified = Uri.file(f);
+  const tab = { input: diff, isActive: true };
+  const groups = vscode.window.tabGroups.all, visible = vscode.window.visibleTextEditors;
+  vscode.window.tabGroups.all = [{ viewColumn: 1, isActive: true, tabs: [tab], activeTab: tab }];
+  vscode.window.visibleTextEditors = [editor];
+  try {
+    calls.commands.get('agentReview.refresh')();
+    await new Promise((r) => setTimeout(r, 200));
+    assert.ok(painted.length && painted.every((n) => n === 0), 'no green or red from us in their diff');
+    // The same file in a plain editor is coloured as usual.
+    const plain = new vscode.TabInputText(); plain.uri = Uri.file(f);
+    tab.input = plain;
+    painted.length = 0;
+    calls.commands.get('agentReview.refresh')();
+    await new Promise((r) => setTimeout(r, 200));
+    assert.ok(painted.some((n) => n > 0), 'coloured in a plain editor');
+  } finally {
+    vscode.window.tabGroups.all = groups;
+    vscode.window.visibleTextEditors = visible;
   }
 });
 

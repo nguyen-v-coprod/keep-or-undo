@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.3
+
+- **The changed files and the checkpoints fold like a dropdown:** click the chevron next to **Files** or **Checkpoints** (each shows its count). The panel remembers which ones are folded.
+- **Shell commands Claude runs in the background are covered:** Claude Code reports a background command (`run_in_background`) as soon as it starts, so its changes were missed, and the next command then took them as the starting point. Its changes are now recorded at the session's next edit, shell command or message, for up to an hour after it started.
+- **No more two-tone green:** a file with agent changes opened in a diff editor that isn't the review (Source Control, Claude Code's diff, the Timeline) got the review's green on top of that diff's own, which marks other lines, so some lines showed a double layer. The review's colours now stay out of other diff editors.
+
 ## 0.4.2
 
 - **Files outside the workspace, like Cursor:** files an agent session working in this window changed elsewhere (a git worktree such as `.claude/worktrees/…`, a temp folder) are now listed and can be reviewed, kept, undone and restored. They are tagged with where they are, and Undo All names them before it acts. A session counts as this window's when it changed a file in the workspace or was started there; other sessions' files outside the workspace are still never shown or written. Setting `agentReview.includeOutsideWorkspace` (default on).

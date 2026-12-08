@@ -103,6 +103,41 @@ test('shell commands in a git repository: changed, created and deleted files are
     assert.strictEqual(kept.after, turns.stateHash('v2\n'), 'the state the command left, to spot later edits');
   });
 
+test('a shell command left running in the background: its later changes are recorded at the session\'s next hook events',
+  { skip: process.platform === 'win32' }, () => {
+    const store = require('../lib/store');
+    const repo = path.join(home, 'bgrepo');
+    fs.mkdirSync(repo, { recursive: true });
+    const g = (...args) => execFileSync('git', ['-C', repo, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    g('init', '-q', '-b', 'main');
+    const r = (n) => path.join(repo, n);
+    fs.writeFileSync(r('a.txt'), 'v1\n');
+    g('add', '.'); g('commit', '-q', '-m', 'init');
+    const hook = (event) => execFileSync(process.execPath, [path.join(__dirname, '..', 'hook', 'capture.js')],
+      { input: JSON.stringify({ cwd: repo, ...event }), env: process.env });
+    const bg = { session_id: 'bgs', tool_name: 'Bash', tool_use_id: 'bg1', tool_input: { command: 'make watch', run_in_background: true } };
+    hook({ ...bg, hook_event_name: 'PreToolUse' });
+    hook({ ...bg, hook_event_name: 'PostToolUse' }); // Claude Code reports it as soon as it has started
+    assert.strictEqual(store.read(r('a.txt')), null, 'nothing changed yet');
+
+    // Later, while Claude does something else, the command changes files.
+    fs.writeFileSync(r('a.txt'), 'v2\n');
+    fs.writeFileSync(r('made.txt'), 'generated\n');
+    hook({ session_id: 'other', hook_event_name: 'UserPromptSubmit', prompt: 'hi' });
+    assert.strictEqual(store.read(r('made.txt')), null, 'another session\'s events don\'t claim it');
+    hook({ session_id: 'bgs', hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: r('other.txt') } });
+    assert.strictEqual(store.read(r('a.txt')).text, 'v1\n');
+    assert.strictEqual(store.read(r('made.txt')).existed, false);
+
+    // The user keeps it; the command changes the file again; seen at the next message, from what was kept.
+    store.resolve(r('a.txt'), 'v2\n');
+    fs.writeFileSync(r('a.txt'), 'v3\n');
+    hook({ session_id: 'bgs', hook_event_name: 'UserPromptSubmit', prompt: 'next' });
+    const rec = store.read(r('a.txt'));
+    assert.deepStrictEqual({ base: rec.text, resolved: !!rec.resolved }, { base: 'v2\n', resolved: false });
+    assert.ok(bash.running().includes(repo), 'the repository is still marked as changing');
+  });
+
 test('prune drops old turns and the contents only they used', () => {
   // s1's turns are 30 days old; the other sessions' are recent.
   const s1 = turns.list().filter((t) => t.session === 's1');

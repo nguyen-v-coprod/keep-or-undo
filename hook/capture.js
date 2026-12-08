@@ -25,11 +25,19 @@ let input = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (c) => { if (input.length < 16 * 1024 * 1024) input += c; });
 process.stdin.on('end', () => {
+  let settleAfter = null;
   try {
     const event = JSON.parse(input);
     const session = typeof event.session_id === 'string' ? event.session_id : null;
     const ti = event.tool_input || {};
     const cwd = typeof event.cwd === 'string' ? event.cwd : process.cwd();
+    // Shell commands this session left running in the background: what they changed since the last look.
+    // At a new message first, so it goes to the turn that started them; after a tool event's own work, so a
+    // slow look never holds up recording an edit within the hook's time limit.
+    if (bash && session) {
+      if (event.hook_event_name === 'UserPromptSubmit') safe(() => bash.settle(session));
+      else settleAfter = session;
+    }
     if (event.hook_event_name === 'UserPromptSubmit') {
       if (turns && session) safe(() => turns.start(session, 'claude', cwd, event.prompt));
       if (!decisions || !session) return;
@@ -45,7 +53,8 @@ process.stdin.on('end', () => {
       // One key for the command's before and after: its tool-use id, or the session and the command.
       const key = 'claude-' + (event.tool_use_id
         || crypto.createHash('sha256').update(`${session}\0${ti.command}`).digest('hex').slice(0, 32));
-      if (/^PostToolUse/.test(event.hook_event_name || '')) bash.after(key, session);
+      if (event.hook_event_name === 'PostToolUse' && ti.run_in_background === true) bash.keepOpen(key, session);
+      else if (/^PostToolUse/.test(event.hook_event_name || '')) bash.after(key, session);
       else if (event.hook_event_name === 'PreToolUse') bash.before(cwd, key);
       return;
     }
@@ -63,5 +72,7 @@ process.stdin.on('end', () => {
     }
   } catch {
     // never get in Claude's way
+  } finally {
+    if (settleAfter) safe(() => bash.settle(settleAfter));
   }
 });

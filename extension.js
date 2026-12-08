@@ -591,7 +591,7 @@ function hunkRange(doc, h) {
 function renderEditor(editor) {
   const fsPath = editor.document.uri.scheme === 'file' ? editor.document.uri.fsPath : null;
   const entry = fsPath && files.get(fsPath);
-  if (!entry || inReviewDiff(editor)) { // the review diff colours old (red) and new (green) itself
+  if (!entry || inReviewDiff(editor) || inAnyDiff(editor)) { // a diff editor colours old (red) and new (green) itself
     editor.setDecorations(addedDeco, []);
     editor.setDecorations(removedDeco, []);
     return;
@@ -760,6 +760,16 @@ function isReviewTab(tab, fsPath) {
 function inReviewDiff(editor) {
   const group = vscode.window.tabGroups.all.find((g) => g.viewColumn === editor.viewColumn);
   return !!(group && isReviewTab(group.activeTab, editor.document.uri.fsPath));
+}
+
+// Any diff editor showing this file: ours, Source Control's, Claude Code's, the Timeline's. It colours the
+// lines itself, against its own baseline, so our green on top would be a second layer that doesn't line up.
+function inAnyDiff(editor) {
+  const group = vscode.window.tabGroups.all.find((g) => g.viewColumn === editor.viewColumn);
+  const input = group && group.activeTab && group.activeTab.input;
+  if (!(input instanceof vscode.TabInputTextDiff)) return false;
+  const uri = editor.document.uri.toString();
+  return [input.original, input.modified].some((u) => u && u.toString() === uri);
 }
 
 function reviewMode() {
@@ -1790,7 +1800,7 @@ function activate(context) {
     reg('compare', compare),
     reg('openPlain', openPlain),
     baseChanged,
-    vscode.window.tabGroups.onDidChangeTabs(() => syncTabsSoon()),
+    vscode.window.tabGroups.onDidChangeTabs(() => { syncTabsSoon(); later('all', renderAll); }),
     reg('showChangedFiles', showChangedFiles),
     reg('snapshotFile', snapshotFile),
     reg('refresh', () => { refreshAll(); renderAll(); }),
