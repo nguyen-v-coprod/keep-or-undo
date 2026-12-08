@@ -35,10 +35,47 @@ test('Claude Code: installs hooks only, no rule, no Stop hook, keeps other setti
   assert.ok(!fs.existsSync(path.join(home, '.claude', 'rules')), 'no rules folder');
   assert.ok(fs.existsSync(settingsFile + '.bak'));
   const cmd = s.hooks.PreToolUse.find((e) => e.matcher === 'Edit|Write|MultiEdit|NotebookEdit').hooks[0].command;
-  assert.strictEqual(cmd, `node '${path.join(home, '.agent-change-review', 'hook', 'capture.js')}'`);
+  assert.strictEqual(cmd, process.platform === 'win32'
+    ? `node "${path.join(home, '.agent-change-review', 'hook', 'capture.js')}"`
+    : `sh '${path.join(home, '.agent-change-review', 'hook', 'capture.sh')}'`);
   if (process.platform !== 'win32') assert.strictEqual(mode(path.join(home, '.agent-change-review', 'hook')), 0o700);
   assert.deepStrictEqual(claude.status(), { installed: true, copy: 'current' });
   assert.strictEqual(claude.install().added[settingsFile], 0, 'idempotent');
+});
+
+test('without Node.js on the PATH (a dev container), the hook runs with the Node.js VS Code\'s server ships',
+  { skip: process.platform === 'win32' }, () => {
+    const s = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
+    const cmd = s.hooks.PreToolUse.find((e) => e.matcher === 'Edit|Write|MultiEdit|NotebookEdit').hooks[0].command;
+    const server = path.join(home, '.vscode-server', 'bin', 'abc123');
+    fs.mkdirSync(server, { recursive: true });
+    fs.symlinkSync(process.execPath, path.join(server, 'node'));
+    const target = path.join(home, 'proj', 'container.txt');
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, 'before\n');
+    const env = { ...process.env, PATH: '/usr/bin:/bin' }; // git and sh, no node
+    assert.throws(() => execFileSync('sh', ['-c', 'command -v node'], { env }), 'no node on this PATH');
+    const out = execFileSync('sh', ['-c', cmd], { env, input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Edit', session_id: 'dc', cwd: home, tool_input: { file_path: target } }) }).toString();
+    assert.strictEqual(out, '');
+    assert.ok(fs.existsSync(require('../lib/store').recordPath(target)), 'the edit was recorded');
+    // With no Node.js anywhere it does nothing, and doesn't fail.
+    fs.rmSync(path.join(home, '.vscode-server'), { recursive: true });
+    execFileSync('sh', ['-c', cmd], { env, input: '{}' });
+  });
+
+test('entries from an older version (node … capture.js) are updated in place, not added again', () => {
+  const s = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
+  const old = `node '${path.join(home, '.agent-change-review', 'hook', 'capture.js')}'`;
+  for (const list of Object.values(s.hooks)) for (const e of list) for (const h of e.hooks) if (/agent-change-review/.test(h.command)) h.command = old;
+  fs.writeFileSync(settingsFile, JSON.stringify(s));
+  const p = claude.plan().plans[0];
+  assert.deepStrictEqual([p.entries.length, p.updated], [0, 9], 'nothing new to add: the extension updates it without asking');
+  claude.install();
+  const after = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
+  const ours = Object.values(after.hooks).flat().flatMap((e) => e.hooks).filter((h) => /agent-change-review/.test(h.command));
+  assert.strictEqual(ours.length, 9);
+  assert.ok(ours.every((h) => h.command === claude.plan().command));
+  assert.ok(Object.values(after.hooks).flat().flatMap((e) => e.hooks).some((h) => h.command === 'echo mine'), 'other hooks kept');
 });
 
 test('a modified hook copy is detected', () => {

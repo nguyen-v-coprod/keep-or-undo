@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- **Works in dev containers (and over SSH, in WSL) without Node.js installed:** on macOS and Linux the hook now runs through `capture.sh`, which uses `node` from the PATH, else the Node.js that VS Code's server ships, else VS Code itself. Before, a container without Node.js recorded nothing. Hook entries from earlier versions are updated in place, without asking.
+
 ## 0.4.0
 
 - **Checkpoints, like Cursor's Restore checkpoint:** a Checkpoints list under the changed files, one row per message you sent. **Restore** puts every file the agent changed from that message on back to how it was before it: edits undone, created files deleted (to the trash), deleted files back, shell commands included in Git repositories. **Redo Restore** reverses it. The agent hears about it at your next message. Commands **Restore Checkpoint…** and **Redo Restore**; setting `agentReview.checkpoints`. Claude Code and Codex.

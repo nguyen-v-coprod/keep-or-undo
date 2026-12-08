@@ -17,7 +17,7 @@ Missed the notification? Run **Keep or Undo: Set Up Agent Hooks…** from the Co
 
 - VS Code **1.94 or later** (or a VS Code-based editor that installs from Open VSX).
 - Claude Code, Codex, or both.
-- Node.js on the `PATH` where your agent runs (`node --version`): the hook is a small Node script.
+- Node.js to run the hook, a small Node script. On macOS and Linux none needs to be installed: the hook uses `node` from the `PATH` if there is one, else the Node.js that VS Code's server ships (dev containers, SSH, WSL), else VS Code itself. On Windows, Node.js on the `PATH` where your agent runs (`node --version`).
 - Shell-command capture needs a Git repository. Edits made with Claude Code's edit tools or Codex's `apply_patch` are captured anywhere.
 
 If you used **Change-by-Change Review** (publisher `smithp`), uninstall it and restart VS Code first: both would capture the same edits.
@@ -144,7 +144,7 @@ A security-hardened fork of [Change-by-Change Review](https://marketplace.visual
 | Secrets | `.env`, keys etc. copied like any file (shell snapshots include every untracked file) | `.env*`, `*.pem`, `*.key`, `id_rsa`, `.npmrc`, `credentials`, `~/.ssh/…` and similar are never copied |
 | Git | `git status` / `cat-file --filters` in the agent's folder can run a repo's `core.fsmonitor` or filter-driver programs | fsmonitor forced off, every filter driver emptied, submodules skipped; files with a `filter` attribute (LFS, git-crypt) are left out of review |
 | Undo scope | Undo All (upstream: Reject All) acts on every record on the machine; a planted record could point it at any path | Only files in this window's workspace (or open in it); records whose name doesn't match their path's hash are ignored |
-| Hook command | `node "<path>"` (no escaping) | Shell-quoted path |
+| Hook command | `node "<path>"` (no escaping) | Shell-quoted path; on macOS / Linux it finds a Node.js itself, so it works in dev containers without one installed |
 
 ## Data and limits
 

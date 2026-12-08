@@ -13,7 +13,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 // The hook, and the means to remove it, which keep working after the extension itself is gone.
-const FILES = [['hook/codex/capture.js', 'capture.js'], ['lib/store.js', 'store.js'], ['lib/bash.js', 'bash.js'],
+const FILES = [['hook/codex/capture.js', 'capture.js'], ['hook/capture.sh', 'capture.sh'], ['lib/store.js', 'store.js'], ['lib/bash.js', 'bash.js'],
   ['lib/patch.js', 'patch.js'], ['lib/decisions.js', 'decisions.js'], ['lib/turns.js', 'turns.js'], ['hook/codex/setup.js', 'setup.js'],
   ['hook/codex/uninstall.js', 'uninstall.js']];
 
@@ -33,7 +33,7 @@ const WANTED = [
   ['UserPromptSubmit', '', 5], // tells Codex which of its changes you kept or undid (no matcher: every prompt)
 ];
 // A command that runs the hook copy, however its path is written.
-const OURS = /\.agent-change-review[\\/]+codex[\\/]+hook[\\/]+capture\.js/;
+const OURS = /\.agent-change-review[\\/]+codex[\\/]+hook[\\/]+capture\.(js|sh)/;
 
 // Inside VS Code process.execPath is the editor itself, not Node: run the hook with the Node on PATH there.
 // Run by hand with Node, use that Node's absolute path.
@@ -75,7 +75,9 @@ function targetsOf(codexHome, targets) {
 // Returns { command, dest, plans: [{ file, settings, existed, entries: [{ event, matcher }], updated }] }.
 function plan({ home = os.homedir(), codexHome = defaultCodexHome(home), targets } = {}) {
   const p = paths(home);
-  const command = `${nodeCommand()} ${quote(path.join(p.dest, 'capture.js'))}`;
+  // macOS / Linux: through capture.sh, which finds a Node.js even where none is on the PATH (as hook/setup.js).
+  const command = process.platform === 'win32'
+    ? `${nodeCommand()} ${quote(path.join(p.dest, 'capture.js'))}` : `sh ${quote(path.join(p.dest, 'capture.sh'))}`;
   const plans = targetsOf(codexHome, targets).map((file) => {
     const existed = fs.existsSync(file);
     const settings = existed ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
@@ -95,7 +97,7 @@ function plan({ home = os.homedir(), codexHome = defaultCodexHome(home), targets
         for (const hook of ours) {
           let changed = false;
           // By hand, the Node running setup is authoritative. From the editor, keep a working registration.
-          if (!IN_EDITOR && hook.command !== command) { hook.command = command; changed = true; }
+          if ((process.platform !== 'win32' || !IN_EDITOR) && hook.command !== command) { hook.command = command; changed = true; }
           if (process.platform === 'win32' && hook.commandWindows !== hook.command) { hook.commandWindows = hook.command; changed = true; }
           if (changed) updated++;
         }

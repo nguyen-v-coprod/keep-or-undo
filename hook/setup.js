@@ -16,7 +16,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 // The hook, and the means to remove it, which keep working after the extension itself is gone.
-const FILES = [['hook/capture.js', 'capture.js'], ['lib/store.js', 'store.js'], ['lib/bash.js', 'bash.js'],
+const FILES = [['hook/capture.js', 'capture.js'], ['hook/capture.sh', 'capture.sh'], ['lib/store.js', 'store.js'], ['lib/bash.js', 'bash.js'],
   ['lib/decisions.js', 'decisions.js'], ['lib/turns.js', 'turns.js'], ['hook/setup.js', 'setup.js'], ['hook/uninstall.js', 'uninstall.js']];
 const WANTED = [
   ['PreToolUse', 'Edit|Write|MultiEdit|NotebookEdit', 5],
@@ -33,7 +33,7 @@ const WANTED = [
   ['UserPromptSubmit', '', 5],
 ];
 // A command that runs the hook copy, however its path is written ($HOME/…, C:\…, C:/…).
-const OURS = /\.agent-change-review[\\/]+hook[\\/]+capture\.js/;
+const OURS = /\.agent-change-review[\\/]+hook[\\/]+capture\.(js|sh)/;
 
 function quote(value) {
   if (process.platform === 'win32') {
@@ -69,25 +69,36 @@ function writeSettings(file, settings) {
   fs.renameSync(tmp, file);
 }
 
+// macOS / Linux: through capture.sh, which finds a Node.js even where none is on the PATH (dev containers,
+// SSH, WSL: VS Code's own server ships one). Windows: Node.js on the PATH.
 function commandFor(home) {
-  return `node ${quote(path.join(paths(home).dest, 'capture.js'))}`;
+  const dest = paths(home).dest;
+  return process.platform === 'win32' ? `node ${quote(path.join(dest, 'capture.js'))}` : `sh ${quote(path.join(dest, 'capture.sh'))}`;
 }
 
 function targetsOf(home, files) {
   return files && files.length ? files.map((f) => path.resolve(f)) : [defaultSettings(home)];
 }
 
-// What install() would add to each settings file, without writing anything:
-// { command, dest, plans: [{ file, entries: [{ event, matcher }] }] }. Throws if a settings file isn't JSON.
+// What install() would change in each settings file, without writing anything:
+// { command, dest, plans: [{ file, entries: [{ event, matcher }] (to add), updated (entries of ours whose
+// command changes, e.g. from an older version) }] }. Throws if a settings file isn't JSON.
 function plan({ home = os.homedir(), files } = {}) {
   const command = commandFor(home);
   const plans = targetsOf(home, files).map((file) => {
     const settings = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
     const hooks = (settings && settings.hooks) || {};
-    const entries = WANTED.filter(([event, matcher]) => !(hooks[event] || [])
-      .some((e) => (e.matcher || '') === matcher && (e.hooks || []).some((h) => h.command === command)))
-      .map(([event, matcher]) => ({ event, matcher }));
-    return { file, entries };
+    const entries = [];
+    let updated = 0;
+    for (const [event, matcher] of WANTED) {
+      const ours = (Array.isArray(hooks[event]) ? hooks[event] : [])
+        .filter((e) => e && (e.matcher || '') === matcher)
+        .flatMap((e) => (Array.isArray(e.hooks) ? e.hooks : []))
+        .filter((h) => h && OURS.test(h.command || ''));
+      if (ours.some((h) => h.command === command)) continue;
+      if (ours.length) updated++; else entries.push({ event, matcher });
+    }
+    return { file, entries, updated };
   });
   return { command, dest: paths(home).dest, plans };
 }
@@ -138,10 +149,17 @@ function install({ home = os.homedir(), files } = {}) {
     }
   }
   const added = {};
-  for (const { file, entries } of plans) {
-    if (entries.length) {
+  for (const { file, entries, updated } of plans) {
+    if (entries.length || updated) {
       const settings = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
       settings.hooks = settings.hooks || {};
+      // Our own entries from an older version run the new command (nothing else in them changes).
+      for (const list of Object.values(settings.hooks)) {
+        if (!Array.isArray(list)) continue;
+        for (const e of list) for (const h of (e && Array.isArray(e.hooks) ? e.hooks : [])) {
+          if (h && OURS.test(h.command || '') && h.command !== command) h.command = command;
+        }
+      }
       for (const { event, matcher } of entries) {
         const [, , timeout] = WANTED.find(([e, m]) => e === event && m === matcher);
         const hooks = [{ type: 'command', command, timeout }];
