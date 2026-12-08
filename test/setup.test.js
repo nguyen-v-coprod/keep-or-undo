@@ -76,6 +76,12 @@ test('the installed hook command runs, records an edit, and prints nothing (also
   assert.match(note, /    - after\n    \+ before/);
   assert.match(note, /do not make them again/);
   assert.strictEqual(prompt('s'), '', 'told once');
+  // Checkpoints: the edit (before any message: a turn of its own) and each message are noted.
+  const turns = require('../lib/turns');
+  const mine = turns.list().filter((t) => t.session === 's');
+  assert.ok(mine.some((t) => t.prompt === 'next'), 'a turn per message');
+  const edited = mine.find((t) => Object.keys(t.files).some((p) => p.endsWith('f.txt')));
+  assert.strictEqual(turns.blob(edited.files[target].before), 'before\n', 'the file before the edit');
 });
 
 test('a home path with quotes and $() is quoted safely', { skip: process.platform === 'win32' }, () => {
@@ -121,6 +127,7 @@ test('Codex: installs hooks only, no AGENTS.md section, no Stop hook; uninstall 
   assert.strictEqual(out.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
   assert.match(out.hookSpecificOutput.additionalContext, /- g\.txt: kept your change \(line 3\)\./);
   assert.strictEqual(prompt(), '', 'told once');
+  assert.ok(require('../lib/turns').list().some((t) => t.session === 'cx' && t.source === 'codex' && t.prompt === 'next'), 'Codex turns too');
   const { removed } = codex.uninstall();
   assert.strictEqual(removed[hooksFile], 5);
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(hooksFile, 'utf8')).hooks, {});

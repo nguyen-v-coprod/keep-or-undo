@@ -44,7 +44,8 @@ const vscode = {
     registerTextDocumentContentProvider: () => disposable,
     openTextDocument: (uri) => { calls.opened.push(uri.fsPath); return Promise.resolve({ uri, getText: () => fs.readFileSync(uri.fsPath, 'utf8'), positionAt: (o) => ({ offset: o }), save: () => Promise.resolve(true) }); },
     applyEdit: () => Promise.resolve(false),
-    fs: { delete: (uri) => { calls.opened.push('delete:' + uri.fsPath); return Promise.resolve(); } },
+    fs: { delete: (uri) => { calls.opened.push('delete:' + uri.fsPath); return Promise.resolve(); },
+      writeFile: (uri, bytes) => { fs.writeFileSync(uri.fsPath, bytes); calls.opened.push('write:' + uri.fsPath); return Promise.resolve(); } },
   },
   window: {
     activeTextEditor: undefined, visibleTextEditors: [],
@@ -392,4 +393,65 @@ test('Keep / Undo are noted for the session that made the change; a decision tak
     vscode.window.activeTextEditor = undefined;
     vscode.WorkspaceEdit = Edit; vscode.workspace.applyEdit = apply;
   }
+});
+
+test('Restore checkpoint puts every file back to before a message, shell changes included; Redo undoes it', async () => {
+  const turns = require('../lib/turns');
+  const decisions = require('../lib/decisions');
+  const a = path.join(workspace, 'cp-a.js'); // edited
+  const gen = path.join(workspace, 'cp-gen.txt'); // created by a command
+  const old = path.join(workspace, 'cp-old.txt'); // deleted by a command
+  fs.writeFileSync(a, 'A0\n'); fs.writeFileSync(old, 'OLD\n');
+  turns.start('cs', 'claude', workspace, 'make it so');
+  turns.noteBefore('cs', 'claude', a, 'A0\n', 'edit'); fs.writeFileSync(a, 'A1\n'); turns.noteAfter('cs', a, 'A1\n');
+  turns.noteBefore('cs', 'claude', gen, null, 'shell'); fs.writeFileSync(gen, 'G\n'); turns.noteAfter('cs', gen, 'G\n');
+  turns.noteBefore('cs', 'claude', old, 'OLD\n', 'shell'); fs.unlinkSync(old); turns.noteAfter('cs', old, null);
+
+  const pickQuick = vscode.window.showQuickPick;
+  vscode.window.showQuickPick = (items) => Promise.resolve(items.find((i) => i.label === 'make it so'));
+  calls.warn.length = 0; calls.info.length = 0; calls.opened.length = 0;
+  warnAnswer = 'Restore';
+  await calls.commands.get('agentReview.restoreCheckpoint')();
+  vscode.window.showQuickPick = pickQuick;
+  assert.match(calls.warn[0], /Restore 3 files to how they were before “make it so”\?/);
+  assert.strictEqual(fs.readFileSync(a, 'utf8'), 'A0\n');
+  assert.strictEqual(fs.readFileSync(old, 'utf8'), 'OLD\n', 'deleted since: back');
+  assert.ok(calls.opened.includes('delete:' + gen), 'created since: to the trash');
+  assert.match(calls.info[0], /restored 3 files to before “make it so”/);
+  const note = decisions.entries().find((e) => e.action === 'checkpoint');
+  assert.deepStrictEqual(note.sessions, ['cs']);
+  assert.match(decisions.text([note], workspace), /restored the files to how they were before your turn that began with "make it so"/);
+
+  calls.opened.length = 0;
+  await calls.commands.get('agentReview.redoRestore')();
+  assert.strictEqual(fs.readFileSync(a, 'utf8'), 'A1\n');
+  assert.strictEqual(fs.readFileSync(gen, 'utf8'), 'G\n');
+  assert.ok(calls.opened.includes('delete:' + old));
+  warnAnswer = undefined;
+});
+
+test('when Claude Code rewinds its own edits, the files its shell commands changed since are offered back too', async () => {
+  const turns = require('../lib/turns');
+  const tick = () => new Promise((r) => setTimeout(r, 5));
+  const a = path.join(workspace, 'cr-a.js');
+  const sh = path.join(workspace, 'cr-sh.txt');
+  fs.writeFileSync(a, 'A0\n'); fs.writeFileSync(sh, 'S0\n');
+  await tick();
+  turns.start('rs', 'claude', workspace, 'edit and run');
+  await tick();
+  turns.noteBefore('rs', 'claude', a, 'A0\n', 'edit'); store.capture(a, 'rs'); await tick();
+  fs.writeFileSync(a, 'A1\n'); store.rememberFile(a); turns.noteAfter('rs', a, 'A1\n');
+  turns.noteBefore('rs', 'claude', sh, 'S0\n', 'shell'); fs.writeFileSync(sh, 'S1\n'); turns.noteAfter('rs', sh, 'S1\n');
+  const r = store.read(a); store.write({ ...r, agentAt: 0 }); // the agent finished a while ago
+  await tick();
+
+  ext._forgetRewind();
+  calls.info.length = 0;
+  infoAnswer = 'Put Back';
+  fs.writeFileSync(a, 'A0\n'); // Claude Code's rewind puts back its edit, not the command's change
+  calls.commands.get('agentReview.refresh')();
+  await new Promise((res) => setTimeout(res, 1200));
+  assert.match(calls.info[0], /rewind to before “edit and run” didn't put back a file its shell commands changed: cr-sh\.txt/);
+  assert.strictEqual(fs.readFileSync(sh, 'utf8'), 'S0\n', 'back to before the message');
+  assert.strictEqual(fs.readFileSync(a, 'utf8'), 'A0\n');
 });

@@ -1,0 +1,124 @@
+'use strict';
+// Checkpoints: the state of every file an agent changes, before each message, shell commands included.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+const { sandbox, mode } = require('./helpers');
+const home = sandbox();
+const turns = require('../lib/turns');
+const bash = require('../lib/bash');
+
+const proj = path.join(home, 'proj');
+fs.mkdirSync(proj, { recursive: true });
+const f = (name) => path.join(proj, name);
+const tick = () => new Promise((r) => setTimeout(r, 5));
+
+test('a turn per message; the first state of each file in a turn is what a restore goes back to', async () => {
+  fs.writeFileSync(f('a.js'), 'A0\n');
+  turns.start('s1', 'claude', proj, '<ide_opened_file>The user opened a.js</ide_opened_file> add logging\nplease');
+  await tick();
+  turns.noteBefore('s1', 'claude', f('a.js'), 'A0\n', 'edit');
+  turns.noteAfter('s1', f('a.js'), 'A1\n');
+  turns.noteBefore('s1', 'claude', f('a.js'), 'A1\n', 'edit'); // later edit in the same turn: ignored
+  turns.noteBefore('s1', 'claude', f('new.js'), null, 'shell'); // created by a command
+  turns.noteAfter('s1', f('new.js'), 'N\n');
+  await tick();
+  turns.start('s1', 'claude', proj, 'refactor');
+  await tick();
+  turns.noteBefore('s1', 'claude', f('a.js'), 'A1\n', 'edit');
+  turns.noteAfter('s1', f('a.js'), 'A2\n');
+
+  const list = turns.list().filter((t) => t.session === 's1');
+  assert.strictEqual(list.length, 2);
+  assert.strictEqual(list[0].prompt, 'add logging please', 'editor context blocks and line breaks removed');
+  assert.strictEqual(list[0].source, 'claude');
+
+  // Back to before message 1: a.js as A0, new.js deleted; the last state the agent left is known.
+  let p = turns.plan('s1', list[0].at);
+  const byName = Object.fromEntries(p.files.map((x) => [path.basename(x.path), x]));
+  assert.strictEqual(byName['a.js'].before, 'A0\n');
+  assert.strictEqual(byName['a.js'].after, turns.stateHash('A2\n'));
+  assert.strictEqual(byName['new.js'].before, null);
+  assert.strictEqual(byName['new.js'].via, 'shell');
+  // Back to before message 2: only a.js, as A1.
+  p = turns.plan('s1', list[1].at);
+  assert.deepStrictEqual(p.files.map((x) => [path.basename(x.path), x.before]), [['a.js', 'A1\n']]);
+  // Another session's turns are not part of it.
+  assert.deepStrictEqual(turns.plan('other', 0).files, []);
+});
+
+test('private, deduplicated, never secrets; off means nothing is saved', () => {
+  turns.start('s2', 'codex', proj, 'x');
+  turns.noteBefore('s2', 'codex', f('b.js'), 'same\n', 'edit');
+  turns.noteBefore('s2', 'codex', f('c.js'), 'same\n', 'edit');
+  turns.noteBefore('s2', 'codex', f('.env'), 'TOKEN=1\n', 'edit');
+  const blobs = fs.readdirSync(path.join(turns.dir(), 'blobs'));
+  assert.strictEqual(blobs.filter((b) => fs.readFileSync(path.join(turns.dir(), 'blobs', b), 'utf8') === 'same\n').length, 1);
+  assert.ok(!blobs.some((b) => fs.readFileSync(path.join(turns.dir(), 'blobs', b), 'utf8').includes('TOKEN')));
+  const t = turns.list().find((x) => x.session === 's2');
+  assert.deepStrictEqual(Object.keys(t.files).map((p) => path.basename(p)).sort(), ['b.js', 'c.js']);
+  assert.strictEqual(t.source, 'codex');
+  if (process.platform !== 'win32') {
+    assert.strictEqual(mode(turns.dir()), 0o700);
+    assert.strictEqual(mode(path.join(turns.dir(), 'blobs', blobs[0])) & 0o077, 0);
+  }
+  turns.setEnabled(false);
+  assert.strictEqual(turns.start('s3', 'claude', proj, 'y'), null);
+  assert.strictEqual(turns.noteBefore('s3', 'claude', f('d.js'), 'D\n', 'edit'), false);
+  turns.setEnabled(true);
+  assert.ok(turns.start('s3', 'claude', proj, 'y'));
+});
+
+test('shell commands in a git repository: changed, created and deleted files are noted with their earlier content',
+  { skip: process.platform === 'win32' }, () => {
+    const repo = path.join(home, 'repo');
+    fs.mkdirSync(repo, { recursive: true });
+    const g = (...args) => execFileSync('git', ['-C', repo, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    g('init', '-q', '-b', 'main');
+    fs.writeFileSync(path.join(repo, 'kept.txt'), 'v1\n');
+    fs.writeFileSync(path.join(repo, 'gone.txt'), 'old\n');
+    g('add', '.'); g('commit', '-q', '-m', 'init');
+    fs.writeFileSync(path.join(repo, 'dirty.txt'), 'untracked before\n'); // differs from git before the command
+
+    turns.start('sh', 'claude', repo, 'run the generator');
+    assert.ok(bash.before(repo, 'k1'));
+    // The "command": edits, creates (text and binary), deletes.
+    fs.writeFileSync(path.join(repo, 'kept.txt'), 'v2\n');
+    fs.writeFileSync(path.join(repo, 'dirty.txt'), 'changed by the command\n');
+    fs.writeFileSync(path.join(repo, 'made.txt'), 'generated\n');
+    fs.writeFileSync(path.join(repo, 'made.bin'), Buffer.from([0, 1, 2]));
+    fs.unlinkSync(path.join(repo, 'gone.txt'));
+    bash.after('k1', 'sh');
+
+    const t = turns.list().find((x) => x.session === 'sh');
+    const p = turns.plan('sh', t.at);
+    const got = Object.fromEntries(p.files.map((x) => [path.basename(x.path), x.before]));
+    assert.deepStrictEqual(got, {
+      'kept.txt': 'v1\n', 'dirty.txt': 'untracked before\n', 'made.txt': null, 'made.bin': null, 'gone.txt': 'old\n',
+    });
+    assert.ok(p.files.every((x) => x.via === 'shell'));
+    const kept = p.files.find((x) => x.path.endsWith('kept.txt'));
+    assert.strictEqual(kept.after, turns.stateHash('v2\n'), 'the state the command left, to spot later edits');
+  });
+
+test('prune drops old turns and the contents only they used', () => {
+  // s1's turns are 30 days old; the other sessions' are recent.
+  const s1 = turns.list().filter((t) => t.session === 's1');
+  const oldBlobs = s1.flatMap((t) => Object.values(t.files).map((x) => x.before)).filter(Boolean);
+  const recentBlobs = new Set(turns.list().filter((t) => t.session !== 's1').flatMap((t) => Object.values(t.files).map((x) => x.before)).filter(Boolean));
+  const file = fs.readdirSync(turns.dir()).filter((n) => n.startsWith('s-')).map((n) => path.join(turns.dir(), n))
+    .find((p) => JSON.parse(fs.readFileSync(p, 'utf8')).session === 's1');
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const t of data.turns) t.at = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  fs.writeFileSync(file, JSON.stringify(data));
+  const blobs = path.join(turns.dir(), 'blobs');
+  const old = Date.now() / 1000 - 3600; // not written moments ago
+  for (const b of fs.readdirSync(blobs)) fs.utimesSync(path.join(blobs, b), old, old);
+  turns.prune();
+  assert.ok(!fs.existsSync(file), 'a session with only old turns is removed');
+  for (const b of oldBlobs) if (!recentBlobs.has(b)) assert.strictEqual(turns.blob(b), undefined, 'its contents too');
+  for (const b of recentBlobs) assert.ok(turns.blob(b) !== undefined, 'contents still used are kept');
+  assert.ok(turns.list().length > 0);
+});

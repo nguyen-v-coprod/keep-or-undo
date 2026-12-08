@@ -20,6 +20,9 @@ try {
   bash = require('../../lib/bash');
   ({ patchPaths, shellPatchPaths } = require('../../lib/patch'));
 }
+let turns = null;
+try { turns = require('./turns'); } catch { try { turns = require('../../lib/turns'); } catch { /* no checkpoints */ } }
+const safe = (fn) => { try { fn(); } catch { /* the review doesn't depend on it */ } };
 let decisions = null;
 try { decisions = require('./decisions'); } catch { try { decisions = require('../../lib/decisions'); } catch { /* edits are still recorded */ } }
 
@@ -42,7 +45,10 @@ function captureEvent(event) {
   const cwd = typeof event.cwd === 'string' ? event.cwd : process.cwd();
   const session = typeof event.session_id === 'string' ? event.session_id : null;
   const pre = event.hook_event_name === 'PreToolUse';
-  if (event.hook_event_name === 'UserPromptSubmit') return promptNote(session, cwd);
+  if (event.hook_event_name === 'UserPromptSubmit') {
+    if (turns && session) safe(() => turns.start(session, 'codex', cwd, event.prompt));
+    return promptNote(session, cwd);
+  }
   if (event.tool_name === 'Bash') {
     if (typeof ti.command !== 'string') return;
     const key = 'codex-' + (event.tool_use_id
@@ -62,8 +68,14 @@ function captureEvent(event) {
     if (typeof file === 'string') files.push(path.resolve(cwd, file));
   }
   for (const file of files) {
-    if (pre) captureFile(session, file);
-    else try { store.rememberFile(file); } catch { /* only rewinds depend on it */ }
+    const text = turns ? turns.fileText(file) : undefined;
+    if (pre) {
+      if (text !== undefined) safe(() => turns.noteBefore(session, 'codex', file, text, 'edit'));
+      captureFile(session, file);
+    } else {
+      try { store.rememberFile(file); } catch { /* only rewinds depend on it */ }
+      if (text !== undefined) safe(() => turns.noteAfter(session, file, text));
+    }
   }
 }
 

@@ -76,7 +76,22 @@ Claude Code's rewind (and other checkpoint restores) puts files back without goi
 - a file Claude created after that point is deleted by the rewind and drops out of the list.
 - Keep / Undo decisions taken after that point are undone on **every** file, not only those the rewind put back: a file whose content the rewind didn't touch gets the review it had then (e.g. two prompts, Keep All, rewind one prompt: the first prompt's changes are pending again in every file). Saving a file back to an earlier content yourself only resets that file.
 
-A change to a content never seen before (a `git pull`, your own edits elsewhere) is left alone. Changes made by shell commands are not undone by Claude Code's rewind (its checkpoints only cover its edit tools), so they stay as they are.
+A change to a content never seen before (a `git pull`, your own edits elsewhere) is left alone.
+
+**Shell commands.** Claude Code's rewind only puts back what its edit tools changed: files a command created, deleted or rewrote stay as they are. When the extension sees a rewind (a file Claude edited goes back to an earlier version), it finds the message the rewind went back to and offers to put back what Claude's shell commands changed since then too: **Put Back**, **Always** (no more asking; setting `agentReview.completeRewind`) or **Not Now**. Files changed since by you or another tool, and files with unsaved edits, are left alone. A rewind over messages that only ran shell commands changes no file, so nothing reveals it: use **Restore** in the Checkpoints list instead.
+
+## Checkpoints
+
+Like Cursor's **Restore checkpoint**: the **Checkpoints** list under the changed files has a row for each message you sent (its first words, how many files the agent changed, how long ago). **Restore** on a row puts every file that agent session changed from that message on back to how it was just before it:
+
+- edited files get their earlier content back;
+- files created since are deleted (to the trash), files deleted since come back;
+- shell commands are included in Git repositories (in other folders, files a command creates are still deleted, but files it rewrites can't be put back);
+- a dialog lists every file first, and which ones you (or another tool) changed since, whose changes would be lost; files with unsaved edits are left alone.
+
+**Redo Restore** (in the list, or the notification) puts everything back as it was before the restore. With `tellAgent` on, the agent hears at your next message that the files were restored to before that message, and should read them again. Also in the Command Palette: **Keep or Undo: Restore Checkpoint…** and **Redo Restore**. Works for Claude Code and Codex.
+
+The hooks save the files' earlier contents for this: privately in `~/.agent-change-review/turns`, each content stored once, kept for 14 days (100 messages per session). Sensitive, binary and very large files are never saved. Turn it off with `agentReview.checkpoints`.
 
 ## Settings
 
@@ -88,6 +103,8 @@ Open Settings and search for **Keep or Undo**.
 | `agentReview.forceInlineDiff` | `true` | When a review opens, set VS Code's diff editor to one column, with one column of line numbers, no revert arrows in the gutter, no wide strip by the scrollbar and the code lined up with the plain editor, and turn on diff CodeLens (so the Undo / Keep links show under each change). VS Code's diff editor reads these layout options without listing them, so this extension registers `diffEditor.hideOriginalLineNumbers`, `diffEditor.renderOverviewRuler` and `diffEditor.lineDecorationsWidth` to be able to set them. These are global VS Code settings, so Git diffs become one column too. Turn off to keep your own diff layout (then use the gutter bar, hover or shortcuts). |
 | `agentReview.cursorColors` | `true` | Cursor's diff colours: flat green new lines, flat red old lines, brighter Undo / Keep links. VS Code only takes colours from `workbench.colorCustomizations`, so they are added there under your current theme's name, never over a colour you set. They apply to every diff editor and every CodeLens. Turn off to remove exactly what was added. |
 | `agentReview.panelLocation` | `besideClaude` | Where the Agent Changes list goes: under Claude Code's chat in the side bar, like Cursor (run **Claude Code: Open in Side Bar** to have the chat there), or `bottomPanel`. While Claude Code opens as an editor tab, or without Claude Code, it is in the bottom panel. You can also drag it anywhere; VS Code remembers. |
+| `agentReview.checkpoints` | `true` | Save the files' states before each message, for **Restore** in the Checkpoints list (see *Checkpoints*). Off: nothing is saved and the list is hidden. |
+| `agentReview.completeRewind` | `ask` | After Claude Code's rewind, also put back what its shell commands changed since: `ask`, `always` or `never`. |
 | `agentReview.tellAgent` | `true` | At your next message, tell Claude Code or Codex which of its changes you kept or undid (see *What the agent hears about your review*). |
 | `agentReview.codeLens` | `true` | Show Undo / Keep links under each change. |
 | `agentReview.inlineBar` | `auto` | Show a change bar behind a gutter icon. `auto`: only in the plain editor; `never`: hidden. |
@@ -132,6 +149,7 @@ A security-hardened fork of [Change-by-Change Review](https://marketplace.visual
 ## Data and limits
 
 - Saved originals hold full file contents, in `~/.agent-change-review/baselines/` (`0700` / `0600`). Completed reviews are dropped after 7 days, unfinished ones after 30.
+- Checkpoints hold the contents of files before each message, and the first words of each message, in `~/.agent-change-review/turns/` (`0700` / `0600`), for 14 days.
 - Sensitive files (see `SENSITIVE_NAMES` / `SENSITIVE_DIRS` in `lib/store.js`) are never copied, so an agent's edits to them can't be reviewed here: use `git diff`.
 - Files with a Git `filter` attribute (Git LFS, git-crypt) are not captured from shell commands.
 - Text files only; binary files and files over 5 MB are skipped. Shell capture skips Git-ignored files and has a 50 MiB budget for files that already differ from Git.

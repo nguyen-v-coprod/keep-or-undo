@@ -14,7 +14,7 @@ const os = require('os');
 const path = require('path');
 // The hook, and the means to remove it, which keep working after the extension itself is gone.
 const FILES = [['hook/codex/capture.js', 'capture.js'], ['lib/store.js', 'store.js'], ['lib/bash.js', 'bash.js'],
-  ['lib/patch.js', 'patch.js'], ['lib/decisions.js', 'decisions.js'], ['hook/codex/setup.js', 'setup.js'],
+  ['lib/patch.js', 'patch.js'], ['lib/decisions.js', 'decisions.js'], ['lib/turns.js', 'turns.js'], ['hook/codex/setup.js', 'setup.js'],
   ['hook/codex/uninstall.js', 'uninstall.js']];
 
 // Same as hook/setup.js (kept here so the installed copy needs no other file).

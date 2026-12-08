@@ -12,6 +12,7 @@ const shell = require('./lib/bash');
 const D = require('./lib/diff');
 const filesView = require('./lib/filesView');
 const decisions = require('./lib/decisions');
+const turns = require('./lib/turns');
 const hookSetup = require('./hook/setup');
 const codexHookSetup = require('./hook/codex/setup');
 
@@ -148,6 +149,9 @@ function trackHistory(fsPath) {
   const last = history[history.length - 1];
   if (last && last.file !== store.hashText(disk) && !agentBusy(rec, fsPath)) {
     const past = store.recall(fsPath, disk);
+    // Back to an earlier content (Claude Code's rewind): also what its shell commands changed since, even
+    // when the review itself stays as it is (nothing had been kept or undone).
+    if (!savedHere(fsPath)) completeRewind(fsPath, past ? past.until : store.rewoundUntil(fsPath, disk));
     if (past) {
       store.restore(fsPath, past);
       const others = savedHere(fsPath) ? 0 : rewindOthers(fsPath, past.until);
@@ -192,6 +196,190 @@ const saves = new Map();
 function savedHere(fsPath) {
   const at = saves.get(fsPath);
   return at !== undefined && Date.now() - at < 3000;
+}
+
+// ---------- checkpoints (fork addition) ----------
+// The hooks note, for each message you send, what every file the agent then changes looked like before
+// (lib/turns.js). Restore puts them all back to that moment: edited files get their content back, files
+// created since are deleted (to the trash), files deleted since come back. Shell commands are included
+// in git repositories. Claude Code's own rewind puts back only what its edit tools changed; when the
+// extension sees such a rewind, it offers to put back what shell commands changed since that point too.
+/** fsPath -> { hash, at }: content this extension's Restore / Redo wrote, so that change isn't taken for a rewind. */
+const ownWrites = new Map();
+function wroteHere(fsPath, text) { ownWrites.set(fsPath, { hash: store.hashText(text), at: Date.now() }); }
+function isOwnWrite(fsPath) {
+  const w = ownWrites.get(fsPath);
+  if (!w || Date.now() - w.at > 60000) { ownWrites.delete(fsPath); return false; }
+  const disk = diskText(fsPath);
+  return disk !== undefined && store.hashText(disk) === w.hash;
+}
+let lastRestore = null; // { label, session, time, when, files: [{ path, bytes (Buffer) or null }] }: what Redo puts back
+let pendingRewind = null;
+
+function checkpointsOn() { return config().get('checkpoints', true) !== false; }
+
+function shortPrompt(t) {
+  const p = t.prompt || 'a message sent before the hook was set up';
+  return p.length > 60 ? p.slice(0, 59) + '…' : p;
+}
+
+// What putting `session`'s files in this window back to `time` would do: [{ path, before, now, changedSince, dirty }].
+// Files already as they were then are left out.
+function restorePlan(session, time) {
+  let p;
+  try { p = turns.plan(session, time); } catch { return []; }
+  const out = [];
+  for (const f of p.files) {
+    if (!inScope(f.path)) continue;
+    const now = diskText(f.path);
+    if (now === f.before) continue;
+    if (now === undefined && f.before !== null) continue; // binary or unreadable now: can't put text back safely
+    const doc = openDoc(f.path);
+    out.push({ path: f.path, before: f.before, now,
+      changedSince: f.after !== undefined && now !== undefined && turns.stateHash(now) !== f.after,
+      dirty: !!(doc && doc.isDirty) });
+  }
+  return out;
+}
+
+function describeRestore(items) {
+  const name = (it) => vscode.workspace.asRelativePath(it.path);
+  const groups = [
+    ['Put back', items.filter((it) => it.before !== null && it.now !== null)],
+    ['Delete (created since)', items.filter((it) => it.before === null)],
+    ['Bring back (deleted since)', items.filter((it) => it.before !== null && it.now === null)],
+  ];
+  return groups.filter(([, l]) => l.length).map(([t, l]) => `${t}: ${l.map(name).join(', ')}`).join('\n');
+}
+
+// Write the files back. Unsaved editors are left alone. Returns the files written.
+async function applyRestore(items, label, session, time) {
+  const redo = [];
+  const done = [];
+  for (const it of items) {
+    if (it.dirty) continue;
+    const uri = vscode.Uri.file(it.path);
+    let bytes = null;
+    try { bytes = fs.readFileSync(it.path); } catch { /* missing */ }
+    try {
+      wroteHere(it.path, it.before);
+      if (it.before === null) {
+        if (bytes !== null) await vscode.workspace.fs.delete(uri, { useTrash: true });
+      } else {
+        fs.mkdirSync(path.dirname(it.path), { recursive: true });
+        await vscode.workspace.fs.writeFile(uri, Buffer.from(it.before, 'utf8'));
+      }
+      redo.push({ path: it.path, bytes });
+      done.push(it.path);
+    } catch { /* reported below */ }
+  }
+  if (done.length) lastRestore = { label, session, time, when: Date.now(), files: redo };
+  later('restored', () => { refreshAll(); renderAll(); }, 300);
+  return done;
+}
+
+function restoredMessage(done, total, label) {
+  const skipped = total - done.length;
+  const msg = `Keep or Undo: restored ${done.length} file${done.length === 1 ? '' : 's'} to before “${label}”`
+    + (skipped ? ` (${skipped} left as ${skipped === 1 ? 'it is' : 'they are'}: unsaved or not writable)` : '') + '.';
+  vscode.window.showInformationMessage(msg, 'Redo').then((pick) => { if (pick === 'Redo') redoRestore(); });
+}
+
+// Restore button / command: every file the session changed from that message on, back to before it.
+async function restoreCheckpoint(id) {
+  if (typeof id !== 'string') {
+    const list = checkpointsState().list.filter((c) => !c.undone);
+    if (!list.length) { vscode.window.showInformationMessage('Keep or Undo: no checkpoints with file changes in this window yet.'); return; }
+    const pick = await vscode.window.showQuickPick(list.map((c) => ({ label: c.prompt, description: `${c.agent} · ${c.files} file${c.files === 1 ? '' : 's'} · ${new Date(c.at).toLocaleString()}`, id: c.id })),
+      { title: 'Restore files to before which message?' });
+    if (!pick) return;
+    id = pick.id;
+  }
+  let t;
+  try { t = turns.list().find((x) => x.id === id); } catch { /* none */ }
+  if (!t) return;
+  const items = restorePlan(t.session, t.at);
+  const label = shortPrompt(t);
+  if (!items.length) { vscode.window.showInformationMessage(`Keep or Undo: the files are already as they were before “${label}”.`); return; }
+  const changed = items.filter((it) => it.changedSince && !it.dirty).map((it) => vscode.workspace.asRelativePath(it.path));
+  const dirty = items.filter((it) => it.dirty).map((it) => vscode.workspace.asRelativePath(it.path));
+  const detail = [describeRestore(items.filter((it) => !it.dirty)),
+    changed.length ? `Changed since by you or another tool (those changes are lost): ${changed.join(', ')}` : '',
+    dirty.length ? `Unsaved in an editor, left as they are: ${dirty.join(', ')}` : '',
+    'Redo puts them back as they are now.'].filter(Boolean).join('\n\n');
+  const ok = await vscode.window.showWarningMessage(`Restore ${items.length - dirty.length} file${items.length - dirty.length === 1 ? '' : 's'} to how they were before “${label}”?`,
+    { modal: true, detail }, 'Restore');
+  if (ok !== 'Restore') return;
+  const done = await applyRestore(items, label, t.session, t.at);
+  if (done.length && config().get('tellAgent', true)) {
+    try { decisions.add({ path: t.cwd || done[0], action: 'checkpoint', sessions: [t.session], prompt: t.prompt, files: done }); } catch { /* see journal() */ }
+  }
+  restoredMessage(done, items.length, label);
+}
+
+async function redoRestore() {
+  const r = lastRestore;
+  if (!r) return;
+  lastRestore = null;
+  for (const f of r.files) {
+    const uri = vscode.Uri.file(f.path);
+    wroteHere(f.path, f.bytes === null ? null : f.bytes.toString('utf8'));
+    try {
+      if (f.bytes === null) { if (fs.existsSync(f.path)) await vscode.workspace.fs.delete(uri, { useTrash: true }); }
+      else { fs.mkdirSync(path.dirname(f.path), { recursive: true }); await vscode.workspace.fs.writeFile(uri, f.bytes); }
+    } catch { /* left as it is */ }
+  }
+  later('restored', () => { refreshAll(); renderAll(); }, 300);
+  vscode.window.setStatusBarMessage(`Keep or Undo: files put back as they were before the restore of “${r.label}”.`, 6000);
+}
+
+// Claude Code put back a file its edit tools changed (a rewind) to how it was before `until`. Its rewind
+// doesn't cover shell commands: offer to put back what they changed in that session since then too.
+function completeRewind(fsPath, until) {
+  if (!Number.isFinite(until) || isOwnWrite(fsPath) || !checkpointsOn()) return;
+  const mode = config().get('completeRewind', 'ask');
+  if (mode === 'never') return;
+  let all;
+  try { all = turns.list(); } catch { return; }
+  const abs = store.normalize(fsPath);
+  const t = all.filter((x) => x.source === 'claude' && Object.prototype.hasOwnProperty.call(x.files, abs) && x.at <= until).pop();
+  if (!t) return;
+  // One rewind writes all its files within moments: go back to the earliest message they point at.
+  if (!pendingRewind || pendingRewind.session !== t.session || t.at < pendingRewind.turn.at) pendingRewind = { session: t.session, turn: t };
+  later('completeRewind', () => { const p = pendingRewind; pendingRewind = null; if (p) finishRewind(p.turn, mode); }, 800);
+}
+
+async function finishRewind(t, mode) {
+  // Files Claude already put back match, and are left out; so are files changed since by someone else.
+  const all = restorePlan(t.session, t.at);
+  const items = all.filter((it) => !it.changedSince && !it.dirty);
+  if (!items.length) return;
+  const label = shortPrompt(t);
+  const names = items.map((it) => vscode.workspace.asRelativePath(it.path));
+  if (mode !== 'always') {
+    const pick = await vscode.window.showInformationMessage(
+      `Keep or Undo: Claude Code's rewind to before “${label}” didn't put back ${items.length === 1 ? 'a file' : `${items.length} files`} its shell commands changed: ${names.slice(0, 5).join(', ')}${names.length > 5 ? ', …' : ''}. Put ${items.length === 1 ? 'it' : 'them'} back too?`,
+      'Put Back', 'Always', 'Not Now');
+    if (pick === 'Always') await config().update('completeRewind', 'always', vscode.ConfigurationTarget.Global).then(undefined, () => {});
+    else if (pick !== 'Put Back') return;
+  }
+  const fresh = restorePlan(t.session, t.at).filter((it) => !it.changedSince && !it.dirty);
+  const done = await applyRestore(fresh, label, t.session, t.at);
+  if (done.length) restoredMessage(done, fresh.length, label);
+}
+
+// The list under the files: this window's checkpoints with file changes, newest first.
+function checkpointsState() {
+  if (!checkpointsOn()) return { list: [], redo: null };
+  let all = [];
+  try { all = turns.list(); } catch { /* none yet */ }
+  const list = all.filter((t) => Object.keys(t.files).some((p) => inScope(p))).reverse().slice(0, 30).map((t) => ({
+    id: t.id, prompt: t.prompt || '(message from before the hook was set up)', at: t.at,
+    agent: t.source === 'codex' ? 'Codex' : 'Claude Code',
+    files: Object.keys(t.files).filter((p) => inScope(p)).length,
+    undone: !!(lastRestore && lastRestore.session === t.session && t.at >= lastRestore.time && t.at < lastRestore.when),
+  }));
+  return { list, redo: lastRestore ? lastRestore.label : null };
 }
 
 // Recompute one file's changes. The record is kept even when nothing differs: the hook writes it just
@@ -1286,7 +1474,8 @@ class FilesPanel {
 
   post() {
     const files = filesState();
-    for (const v of this.views) v.webview.postMessage({ type: 'state', files });
+    const checkpoints = checkpointsState();
+    for (const v of this.views) v.webview.postMessage({ type: 'state', files, checkpoints });
   }
 
   async onMessage(m) {
@@ -1302,6 +1491,8 @@ class FilesPanel {
       case 'review': await reviewNext(); return;
       case 'takeBack': await queue(undo); return;
       case 'redoDecision': await queue(redo); return;
+      case 'restoreCheckpoint': if (typeof m.id === 'string') await restoreCheckpoint(m.id); return;
+      case 'redoRestore': await redoRestore(); return;
       default:
     }
   }
@@ -1540,6 +1731,8 @@ function activate(context) {
     reg('refresh', () => { refreshAll(); renderAll(); }),
     reg('reviewNext', reviewNext),
     reg('setUpHooks', () => setUpHooks()),
+    reg('restoreCheckpoint', () => restoreCheckpoint()),
+    reg('redoRestore', redoRestore),
     reg('removeHooks', removeHooks),
     reg('nextChange', () => goTo(1)),
     reg('previousChange', () => goTo(-1)),
@@ -1582,6 +1775,7 @@ function activate(context) {
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('agentReview.manageHook') || e.affectsConfiguration('agentReview.manageCodexHook')) checkHooks();
       if (e.affectsConfiguration('agentReview.cursorColors')) ensureCursorColors();
+      if (e.affectsConfiguration('agentReview.checkpoints')) { try { turns.setEnabled(checkpointsOn()); } catch { /* hooks keep their last choice */ } }
       if (e.affectsConfiguration('agentReview')) renderAll();
     }),
   );
@@ -1596,6 +1790,14 @@ function activate(context) {
   context.subscriptions.push({ dispose: () => clearInterval(poll) });
 
   store.prune(7);
+  // Checkpoints: the hooks save file states unless they are turned off; new ones show in the list.
+  try {
+    turns.setEnabled(checkpointsOn());
+    store.mkdirPrivate(turns.dir());
+    const tw = fs.watch(turns.dir(), () => later('filesPanel', () => filesPanel && filesPanel.post(), 300));
+    context.subscriptions.push({ dispose: () => tw.close() });
+  } catch { /* the poll still refreshes the list */ }
+  setTimeout(() => { try { turns.prune(); } catch { /* next start */ } }, 10000);
   refreshAll();
   renderAll();
   checkHooks();

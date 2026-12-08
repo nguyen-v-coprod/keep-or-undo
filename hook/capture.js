@@ -16,6 +16,10 @@ try { store = require('./store'); } catch { store = require('../lib/store'); } /
 try { bash = require('./bash'); } catch { try { bash = require('../lib/bash'); } catch { /* Edit / Write still work */ } }
 let decisions = null;
 try { decisions = require('./decisions'); } catch { try { decisions = require('../lib/decisions'); } catch { /* edits are still recorded */ } }
+let turns = null;
+try { turns = require('./turns'); } catch { try { turns = require('../lib/turns'); } catch { /* no checkpoints */ } }
+// Checkpoints must never get in the way of the review or of Claude.
+const safe = (fn) => { try { fn(); } catch { /* the review doesn't depend on it */ } };
 
 let input = '';
 process.stdin.setEncoding('utf8');
@@ -27,6 +31,7 @@ process.stdin.on('end', () => {
     const ti = event.tool_input || {};
     const cwd = typeof event.cwd === 'string' ? event.cwd : process.cwd();
     if (event.hook_event_name === 'UserPromptSubmit') {
+      if (turns && session) safe(() => turns.start(session, 'claude', cwd, event.prompt));
       if (!decisions || !session) return;
       const list = decisions.pending(session);
       const note = decisions.text(list, cwd);
@@ -49,8 +54,13 @@ process.stdin.on('end', () => {
     let file = ti.file_path || ti.notebook_path;
     if (typeof file !== 'string' || !file) return;
     if (!path.isAbsolute(file)) file = path.resolve(cwd, file);
-    if (pre) store.capture(file, session);
-    else store.rememberFile(file); // the file as Claude left it, for rewinds
+    if (pre) {
+      if (turns) safe(() => { const t = turns.fileText(file); if (t !== undefined) turns.noteBefore(session, 'claude', file, t, 'edit'); });
+      store.capture(file, session);
+    } else {
+      store.rememberFile(file); // the file as Claude left it, for rewinds
+      if (turns) safe(() => { const t = turns.fileText(file); if (t !== undefined) turns.noteAfter(session, file, t); });
+    }
   } catch {
     // never get in Claude's way
   }

@@ -2,7 +2,7 @@
   "name": "keep-or-undo",
   "displayName": "Keep or Undo",
   "description": "Review Claude Code and Codex edits Cursor-style: Keep or Undo each change, a file or everything, inline in VS Code. One-click setup, private local storage, and the agent hears what you undid.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "icon": "media/icon.png",
   "publisher": "nguyen-v",
   "author": "Smith Pateliya (original); coprod (hardened fork)",
@@ -162,6 +162,17 @@
       {
         "command": "agentReview.keepFileButton",
         "title": "Keep File",
+        "category": "Keep or Undo"
+      },
+      {
+        "command": "agentReview.restoreCheckpoint",
+        "title": "Restore Checkpoint…",
+        "category": "Keep or Undo",
+        "icon": "$(history)"
+      },
+      {
+        "command": "agentReview.redoRestore",
+        "title": "Redo Restore",
         "category": "Keep or Undo"
       }
     ],
@@ -508,6 +519,26 @@
           ],
           "default": 10,
           "description": "Width of the column between the line numbers and the code in diff editors (pixels, or a string like \"1.5ch\"). VS Code's diff editor reads this option but does not list it; Keep or Undo registers it and, with forceInlineDiff, sets it so the review lines up with the plain editor (whose fold arrows take 16px more)."
+        },
+        "agentReview.checkpoints": {
+          "type": "boolean",
+          "default": true,
+          "description": "Checkpoints: before each message you send, save how every file the agent then changes looked (its edit tools, apply_patch, and shell commands in a git repository), so Restore in the Checkpoints list puts them all back to that moment, like Cursor's Restore checkpoint. Kept for 14 days, privately, in ~/.agent-change-review/turns. Off: nothing is saved and the list is hidden."
+        },
+        "agentReview.completeRewind": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "always",
+            "never"
+          ],
+          "default": "ask",
+          "enumDescriptions": [
+            "Ask before putting back files Claude Code's rewind left as its shell commands changed them.",
+            "Put them back without asking (Redo undoes it).",
+            "Leave them; only Claude Code's own rewind applies."
+          ],
+          "description": "Claude Code's rewind puts back only what its edit tools changed. When the extension sees a rewind, it can also put back the files Claude's shell commands changed since that message (git repositories; needs checkpoints)."
         }
       }
     }

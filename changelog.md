@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- **Checkpoints, like Cursor's Restore checkpoint:** a Checkpoints list under the changed files, one row per message you sent. **Restore** puts every file the agent changed from that message on back to how it was before it: edits undone, created files deleted (to the trash), deleted files back, shell commands included in Git repositories. **Redo Restore** reverses it. The agent hears about it at your next message. Commands **Restore Checkpoint…** and **Redo Restore**; setting `agentReview.checkpoints`. Claude Code and Codex.
+- **Claude Code's rewind now covers shell commands:** when the extension sees a rewind, it offers to put back the files Claude's shell commands changed since that message (setting `agentReview.completeRewind`: ask, always, never). Rewinds are now noticed even when nothing had been kept or undone.
+
 ## 0.3.0 (hardened fork of 0.2.1)
 
 Security hardening; the review engine is unchanged.

@@ -17,7 +17,7 @@ const crypto = require('crypto');
 
 // The hook, and the means to remove it, which keep working after the extension itself is gone.
 const FILES = [['hook/capture.js', 'capture.js'], ['lib/store.js', 'store.js'], ['lib/bash.js', 'bash.js'],
-  ['lib/decisions.js', 'decisions.js'], ['hook/setup.js', 'setup.js'], ['hook/uninstall.js', 'uninstall.js']];
+  ['lib/decisions.js', 'decisions.js'], ['lib/turns.js', 'turns.js'], ['hook/setup.js', 'setup.js'], ['hook/uninstall.js', 'uninstall.js']];
 const WANTED = [
   ['PreToolUse', 'Edit|Write|MultiEdit|NotebookEdit', 5],
   ['PostToolUse', 'Edit|Write|MultiEdit|NotebookEdit', 5], // notes the result, so a rewind can find it
