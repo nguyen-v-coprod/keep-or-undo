@@ -573,7 +573,9 @@ function provideHover(doc, pos) {
   const i = entry ? D.hunkAtLine(entry.hunks, pos.line) : -1;
   if (i < 0) return undefined;
   const h = entry.hunks[i];
-  return new vscode.Hover(actionMarkdown(doc.uri.fsPath, h, !inReviewDiffFor(doc.uri.fsPath), doc.languageId), hunkRange(doc, h));
+  // An empty range at the pointer: VS Code paints the hover's range with the theme's hover highlight, which
+  // in most dark themes is opaque and would hide the change's green while the Undo / Keep links are shown.
+  return new vscode.Hover(actionMarkdown(doc.uri.fsPath, h, !inReviewDiffFor(doc.uri.fsPath), doc.languageId), new vscode.Range(pos, pos));
 }
 
 function inReviewDiffFor(fsPath) {

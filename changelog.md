@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.6
+
+- **The green stays under the Undo / Keep hover:** the hover covered the whole change with the theme's hover highlight, which is opaque in most dark themes, so the lines lost their green while it was shown. It now highlights nothing.
+
 ## 0.4.5
 
 - **Two-tone green, the rest of it:** 0.4.4 kept the review's colours out of single-file diff editors only. In a multi-file diff (Source Control's **View All Changes**, a review of several files) they were still painted on top of the diff's own green. The review's green and red now go only on a file's plain editor tab, and nowhere else.

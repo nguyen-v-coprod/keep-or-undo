@@ -22,14 +22,14 @@ let infoAnswer;
 const disposable = { dispose() {} };
 const event = () => () => disposable;
 class EventEmitter { constructor() { this.event = event(); } fire() {} dispose() {} }
-class Range { constructor(a, b, c, d) { Object.assign(this, { start: { line: a, character: b }, end: { line: c, character: d } }); } }
+class Range { constructor(a, b, c, d) { if (typeof a === 'object') Object.assign(this, { start: a, end: b }); else Object.assign(this, { start: { line: a, character: b }, end: { line: c, character: d } }); } }
 const Uri = { file: (p) => ({ scheme: 'file', fsPath: p, with() { return this; }, toString: () => `file://${p}` }), parse: (s) => ({ scheme: s.split(':')[0], fsPath: '', with() { return this; } }) };
 const statusItems = [];
 const item = () => { const it = { text: '', shown: false, show() { this.shown = true; }, hide() { this.shown = false; }, dispose() {} }; statusItems.push(it); return it; };
 const vscode = {
   EventEmitter, Range, Uri,
   Position: class { constructor(l, c) { this.line = l; this.character = c; } },
-  ThemeColor: class {}, Hover: class {}, CodeLens: class { constructor(range, command) { this.range = range; this.command = command; } }, TreeItem: class {}, WorkspaceEdit: class { replace() {} },
+  ThemeColor: class {}, Hover: class { constructor(contents, range) { this.contents = contents; this.range = range; } }, CodeLens: class { constructor(range, command) { this.range = range; this.command = command; } }, TreeItem: class {}, WorkspaceEdit: class { replace() {} },
   MarkdownString: class { appendMarkdown() { return this; } appendCodeblock() { return this; } },
   TabInputText: class {}, TabInputTextDiff: class {}, Selection: class { constructor(a, b) { this.active = a; this.anchor = b; } },
   TextEditorRevealType: { InCenter: 2, InCenterIfOutsideViewport: 1 },
@@ -60,7 +60,7 @@ const vscode = {
     tabGroups: { all: [], activeTabGroup: { viewColumn: 1, tabs: [] }, onDidChangeTabs: event(), close: () => Promise.resolve() },
   },
   comments: { createCommentController: () => ({ dispose() {}, createCommentThread: () => ({ dispose() {} }) }) },
-  languages: { registerCodeLensProvider: (sel, provider) => { calls.lenses = provider; return disposable; }, registerHoverProvider: () => disposable },
+  languages: { registerCodeLensProvider: (sel, provider) => { calls.lenses = provider; return disposable; }, registerHoverProvider: (sel, provider) => { calls.hover = provider; return disposable; } },
   commands: {
     registerCommand: (id, fn) => { calls.commands.set(id, fn); return disposable; },
     executeCommand: (...a) => { calls.executed.push(a); return Promise.resolve(); }, getCommands: () => Promise.resolve([]),
@@ -398,6 +398,17 @@ test('in a diff editor that is not ours (Source Control, Claude Code, a multi-fi
   }
 });
 
+test('the Undo / Keep hover highlights nothing, so the change keeps its green under it', async () => {
+  const f = path.join(workspace, 'hover.c');
+  fs.writeFileSync(f, 'a\n'); store.capture(f, 's'); fs.writeFileSync(f, 'a\nb\nc\nd\n');
+  calls.commands.get('agentReview.refresh')();
+  const doc = { uri: Uri.file(f), lineCount: 4, languageId: 'c', lineAt: () => ({ range: { end: { character: 1 } } }) };
+  const pos = new vscode.Position(2, 0);
+  const hover = calls.hover.provideHover(doc, pos);
+  assert.ok(hover, 'shown over a change');
+  assert.deepStrictEqual([hover.range.start, hover.range.end], [pos, pos], 'an empty range: no hover highlight over the lines');
+});
+
 test('the Agent Changes list can sit under Claude Code\'s chat; every open copy stays up to date', async () => {
   const { views } = require('../package.json').contributes;
   const beside = views['claude-sidebar-secondary'][0];
@@ -471,7 +482,7 @@ test('Keep / Undo are noted for the session that made the change; a decision tak
   // An Undo edits the file through the editor: let the stub's edit really write it (Range(start, end) of offsets).
   const [Edit, apply] = [vscode.WorkspaceEdit, vscode.workspace.applyEdit];
   let edit;
-  vscode.WorkspaceEdit = class { replace(uri, range, text) { edit = { uri, from: range.start.line.offset, to: range.start.character.offset, text }; } };
+  vscode.WorkspaceEdit = class { replace(uri, range, text) { edit = { uri, from: range.start.offset, to: range.end.offset, text }; } };
   vscode.workspace.applyEdit = async () => { const t = fs.readFileSync(edit.uri.fsPath, 'utf8'); fs.writeFileSync(edit.uri.fsPath, t.slice(0, edit.from) + edit.text + t.slice(edit.to)); return true; };
   await calls.commands.get('agentReview.rejectFile')({ fsPath: f });
   assert.strictEqual(fs.readFileSync(f, 'utf8'), 'a\nb\n');
