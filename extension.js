@@ -1,5 +1,5 @@
 'use strict';
-// Agent Change Review: every change Claude made to a file, shown in the file itself with
+// Keep or Undo: every change Claude made to a file, shown in the file itself with
 // Accept / Reject per change, against the file as it was before Claude's first edit
 // (recorded by the PreToolUse hook in hook/capture.js).
 const vscode = require('vscode');
@@ -15,7 +15,7 @@ const decisions = require('./lib/decisions');
 const hookSetup = require('./hook/setup');
 const codexHookSetup = require('./hook/codex/setup');
 
-const CONTROLLER_ID = 'agentReview';
+const CONTROLLER_ID = 'keep-or-undo';
 const BASE_SCHEME = 'agentreview-base';
 const MAX_THREADS_PER_FILE = 150;
 const MAX_OLD_LINES_SHOWN = 40;
@@ -151,7 +151,7 @@ function trackHistory(fsPath) {
     if (past) {
       store.restore(fsPath, past);
       const others = savedHere(fsPath) ? 0 : rewindOthers(fsPath, past.until);
-      vscode.window.setStatusBarMessage(`Agent Change Review: ${path.basename(fsPath)} went back to an earlier version, so its review is back to how it was then`
+      vscode.window.setStatusBarMessage(`Keep or Undo: ${path.basename(fsPath)} went back to an earlier version, so its review is back to how it was then`
         + (others ? `, and so ${others === 1 ? 'is 1 other file' : `are ${others} other files`}.` : '.'), 6000);
     }
   }
@@ -382,7 +382,7 @@ function renderThreads(fsPath) {
     const comment = {
       body: actionMarkdown(fsPath, h, !barOnTop(fsPath, h), doc.languageId), // on top, the red lines right below show the old text
       mode: vscode.CommentMode.Preview,
-      author: { name: 'Agent Change Review' },
+      author: { name: 'Keep or Undo' },
     };
     // A removal has no lines of its own: its bar goes under the line above it, where the lines were.
     const line = h.newLines.length === 0 && h.newStart > 0 ? Math.min(h.newStart - 1, doc.lineCount - 1) : hunkRange(doc, h).end.line;
@@ -408,7 +408,7 @@ function renderStatus() {
   if (filesPanel) later('filesPanel', () => filesPanel.post(), 50);
   if (changes === 0) { statusItem.hide(); return; }
   statusItem.text = `$(diff) Review: ${changes} change${changes === 1 ? '' : 's'} in ${files.size} file${files.size === 1 ? '' : 's'}`;
-  statusItem.tooltip = 'Agent Change Review: keep or undo each pending change';
+  statusItem.tooltip = 'Keep or Undo: keep or undo each pending change';
   statusItem.show();
 }
 
@@ -725,7 +725,7 @@ function resolveTarget(arg) {
     refresh(from.fsPath);
     const entry = files.get(from.fsPath);
     const hunk = entry && entry.hunks.find((h) => key(h) === from.key);
-    if (!hunk) { vscode.window.setStatusBarMessage('Agent Change Review: that change was edited meanwhile. Try again.', 3000); return null; }
+    if (!hunk) { vscode.window.setStatusBarMessage('Keep or Undo: that change was edited meanwhile. Try again.', 3000); return null; }
     return { fsPath: from.fsPath, entry, hunk };
   }
   const fsPath = activePath();
@@ -734,7 +734,7 @@ function resolveTarget(arg) {
   const entry = files.get(fsPath);
   if (!entry) return null;
   const i = D.hunkAtLine(entry.hunks, vscode.window.activeTextEditor.selection.active.line);
-  if (i < 0) { vscode.window.setStatusBarMessage('Agent Change Review: no change at the cursor.', 3000); return null; }
+  if (i < 0) { vscode.window.setStatusBarMessage('Keep or Undo: no change at the cursor.', 3000); return null; }
   return { fsPath, entry, hunk: entry.hunks[i] };
 }
 
@@ -747,7 +747,7 @@ function activePath() {
 // so Cmd+Z in the editor can take the change back.
 async function setFileText(fsPath, target) {
   if (!inScope(fsPath)) {
-    vscode.window.showWarningMessage(`Agent Change Review: refused to write ${fsPath}, which is outside this window's workspace.`);
+    vscode.window.showWarningMessage(`Keep or Undo: refused to write ${fsPath}, which is outside this window's workspace.`);
     return false;
   }
   writing.set(fsPath, (writing.get(fsPath) || 0) + 1);
@@ -841,7 +841,7 @@ function rejournal(step) {
 async function act(label, paths, fn, acceptLike) {
   const before = paths.map((p) => ({ fsPath: p, ...snapshot(p) }));
   const ok = await fn();
-  if (ok === false) vscode.window.showWarningMessage(`Agent Change Review: ${label} could not be completed.`);
+  if (ok === false) vscode.window.showWarningMessage(`Keep or Undo: ${label} could not be completed.`);
   for (const p of paths) settle(p);
   const items = before.map((b) => {
     const a = snapshot(b.fsPath);
@@ -893,7 +893,7 @@ async function applyStep(step, side) {
   for (const it of step.items) {
     const now = currentText(it.fsPath);
     if (now !== it[from] && now !== it[`text${side}`]) {
-      vscode.window.showWarningMessage(`Agent Change Review: ${path.basename(it.fsPath)} has changed since "${step.label}", so it can't be ${side === 'Before' ? 'undone' : 'redone'}.`);
+      vscode.window.showWarningMessage(`Keep or Undo: ${path.basename(it.fsPath)} has changed since "${step.label}", so it can't be ${side === 'Before' ? 'undone' : 'redone'}.`);
       return false;
     }
   }
@@ -923,21 +923,21 @@ function queue(fn) {
 // The extension's own Undo / Redo (⌃⌘Z / ⌃⌘⇧Z, command palette): the newest decision in any file.
 async function undo() {
   const step = undoStack[undoStack.length - 1];
-  if (!step) { vscode.window.setStatusBarMessage('Agent Change Review: nothing to undo.', 3000); return; }
+  if (!step) { vscode.window.setStatusBarMessage('Keep or Undo: nothing to undo.', 3000); return; }
   if (await applyStep(step, 'Before')) {
     undoStack.splice(undoStack.indexOf(step), 1);
     redoStack.push(step);
-    vscode.window.setStatusBarMessage(`Agent Change Review: took back "${step.label}".`, 3000);
+    vscode.window.setStatusBarMessage(`Keep or Undo: took back "${step.label}".`, 3000);
   }
 }
 
 async function redo() {
   const step = redoStack[redoStack.length - 1];
-  if (!step) { vscode.window.setStatusBarMessage('Agent Change Review: nothing to redo.', 3000); return; }
+  if (!step) { vscode.window.setStatusBarMessage('Keep or Undo: nothing to redo.', 3000); return; }
   if (await applyStep(step, 'After')) {
     redoStack.splice(redoStack.indexOf(step), 1);
     undoStack.push(step);
-    vscode.window.setStatusBarMessage(`Agent Change Review: redid "${step.label}".`, 3000);
+    vscode.window.setStatusBarMessage(`Keep or Undo: redid "${step.label}".`, 3000);
   }
 }
 
@@ -988,7 +988,7 @@ async function keepClaudeEdit(doc, text) {
   if (ed && ed.document === doc) await vscode.commands.executeCommand('redo');
   if (doc.getText() !== text) await setFileText(doc.uri.fsPath, text);
   else if (doc.isDirty && isReload(doc)) await doc.save(); // matches the file again: just mark it saved
-  vscode.window.setStatusBarMessage('Agent Change Review: agent changes stay until you Keep or Undo them.', 4000);
+  vscode.window.setStatusBarMessage('Keep or Undo: agent changes stay until you Keep or Undo them.', 4000);
 }
 
 // Cmd+Z in a file under review: the newest thing in it is undone. That is a decision (Accept / Reject)
@@ -1005,7 +1005,7 @@ function editorUndo() {
       if (await applyStep(s.step, 'Before')) {
         undoStack.splice(s.index, 1);
         redoStack.push(s.step);
-        vscode.window.setStatusBarMessage(`Agent Change Review: took back "${s.step.label}".`, 3000);
+        vscode.window.setStatusBarMessage(`Keep or Undo: took back "${s.step.label}".`, 3000);
       }
       return;
     }
@@ -1033,7 +1033,7 @@ function editorRedo() {
       if (await applyStep(s.step, 'After')) {
         redoStack.splice(s.index, 1);
         undoStack.push(s.step);
-        vscode.window.setStatusBarMessage(`Agent Change Review: redid "${s.step.label}".`, 3000);
+        vscode.window.setStatusBarMessage(`Keep or Undo: redid "${s.step.label}".`, 3000);
       }
       return;
     }
@@ -1137,7 +1137,7 @@ async function snapshotFile() {
   recorded.add(fsPath);
   lastText.set(fsPath, vscode.window.activeTextEditor.document.getText());
   refreshFileAndRender(fsPath);
-  vscode.window.setStatusBarMessage('Agent Change Review: snapshot taken. Edits from now on can be reviewed.', 4000);
+  vscode.window.setStatusBarMessage('Keep or Undo: snapshot taken. Edits from now on can be reviewed.', 4000);
 }
 
 async function showChangedFiles() {
@@ -1149,7 +1149,7 @@ async function showChangedFiles() {
     detail: p,
     fsPath: p,
   }));
-  if (!items.length) { vscode.window.showInformationMessage('Agent Change Review: nothing to review.'); return; }
+  if (!items.length) { vscode.window.showInformationMessage('Keep or Undo: nothing to review.'); return; }
   const pick = await vscode.window.showQuickPick(items, { placeHolder: 'Files awaiting review' });
   if (pick) await vscode.window.showTextDocument(vscode.Uri.file(pick.fsPath));
 }
@@ -1244,7 +1244,7 @@ function filesOrder() {
 async function goFile(step) {
   refreshAll();
   const list = filesOrder();
-  if (!list.length) { vscode.window.setStatusBarMessage('Agent Change Review: nothing to review.', 3000); return; }
+  if (!list.length) { vscode.window.setStatusBarMessage('Keep or Undo: nothing to review.', 3000); return; }
   const at = list.indexOf(activePath());
   const next = at < 0 ? (step > 0 ? 0 : list.length - 1) : (at + step + list.length) % list.length;
   await openForReview(list[next]);
@@ -1351,10 +1351,10 @@ function installAgent(id, quiet) {
   const a = AGENTS[id];
   try {
     a.setup.install();
-    if (!quiet) vscode.window.showInformationMessage(`Agent Change Review: ${a.label} hook set up. To start recording, ${a.after}.`);
+    if (!quiet) vscode.window.showInformationMessage(`Keep or Undo: ${a.label} hook set up. To start recording, ${a.after}.`);
     return true;
   } catch (e) {
-    vscode.window.showWarningMessage(`Agent Change Review couldn't set up the ${a.label} hook: ${e.message}`);
+    vscode.window.showWarningMessage(`Keep or Undo couldn't set up the ${a.label} hook: ${e.message}`);
     return false;
   }
 }
@@ -1367,14 +1367,14 @@ function detectedAgents() { return Object.keys(AGENTS).filter((id) => { try { re
 function installAgents(ids) {
   const done = ids.filter((id) => installAgent(id, true));
   if (!done.length) return;
-  vscode.window.showInformationMessage(`Agent Change Review is set up for ${listNames(done)}. To start recording, `
+  vscode.window.showInformationMessage(`Keep or Undo is set up for ${listNames(done)}. To start recording, `
     + done.map((id) => (done.length > 1 ? `${AGENTS[id].label}: ` : '') + AGENTS[id].after).join('; ') + '.');
 }
 
 // The command. `ids`: the agents to set up (from the start-up offer); by default the ones found on this machine.
 async function setUpHooks(ids) {
   if (hooksDisabled()) {
-    vscode.window.showWarningMessage('Agent Change Review: CHANGE_REVIEW_DIR is set, so set up the hooks by hand (see the README).');
+    vscode.window.showWarningMessage('Keep or Undo: CHANGE_REVIEW_DIR is set, so set up the hooks by hand (see the README).');
     return;
   }
   const chosen = Array.isArray(ids);
@@ -1382,17 +1382,17 @@ async function setUpHooks(ids) {
   if (!ids.length) ids = Object.keys(AGENTS);
   let detail;
   try { detail = ids.map(describePlan).join('\n\n'); } catch (e) {
-    vscode.window.showWarningMessage(`Agent Change Review: can't read the agent settings: ${e.message}`);
+    vscode.window.showWarningMessage(`Keep or Undo: can't read the agent settings: ${e.message}`);
     return;
   }
   const others = Object.keys(AGENTS).length > ids.length || !chosen;
-  const ok = await vscode.window.showWarningMessage(`Set up Agent Change Review for ${listNames(ids)}?`,
+  const ok = await vscode.window.showWarningMessage(`Set up Keep or Undo for ${listNames(ids)}?`,
     { modal: true, detail: `These files change (each is backed up as .bak first):\n\n${detail}` },
     'Set Up', ...(others ? ['Choose Agents…'] : []));
   if (ok === 'Choose Agents…') {
     const picks = await vscode.window.showQuickPick(
       Object.entries(AGENTS).map(([id, a]) => ({ id, label: a.label, picked: ids.includes(id) })),
-      { canPickMany: true, title: 'Set up Agent Change Review for which agents?' });
+      { canPickMany: true, title: 'Set up Keep or Undo for which agents?' });
     if (picks && picks.length) await setUpHooks(picks.map((x) => x.id));
     return;
   }
@@ -1400,7 +1400,7 @@ async function setUpHooks(ids) {
 }
 
 async function removeHooks() {
-  const ok = await vscode.window.showWarningMessage('Remove the Agent Change Review hooks from Claude Code and Codex settings?',
+  const ok = await vscode.window.showWarningMessage('Remove the Keep or Undo hooks from Claude Code and Codex settings?',
     { modal: true, detail: 'Only this extension\'s hook entries are removed; the settings files are backed up as .bak first. Saved originals stay until you uninstall the extension.' }, 'Remove');
   if (ok !== 'Remove') return;
   const out = [];
@@ -1410,7 +1410,7 @@ async function removeHooks() {
       out.push(`${a.label}: ${n} entr${n === 1 ? 'y' : 'ies'} removed`);
     } catch (e) { out.push(`${a.label}: ${e.message}`); }
   }
-  vscode.window.showInformationMessage(`Agent Change Review: ${out.join('; ')}.`);
+  vscode.window.showInformationMessage(`Keep or Undo: ${out.join('; ')}.`);
 }
 
 // At start, when a manage setting changes and when extensions change: keep the hook copies current, and offer
@@ -1437,7 +1437,7 @@ async function checkHooksNow() {
     try { adds = [...new Set(a.setup.plan().plans.flatMap((x) => x.entries.map(entryLabel)))]; } catch { /* asked below */ }
     if (adds && !adds.length) { installAgent(id, true); continue; }
     const pick = await vscode.window.showWarningMessage(
-      `Agent Change Review: the installed ${a.label} hook ${s.copy === 'missing' ? 'is missing files' : 'is from another version'}. Update it?`
+      `Keep or Undo: the installed ${a.label} hook ${s.copy === 'missing' ? 'is missing files' : 'is from another version'}. Update it?`
         + (adds && adds.length ? ` This also adds: ${adds.join('; ')}.` : ''),
       'Update', 'Remove Hooks');
     if (pick === 'Update') installAgent(id, false);
@@ -1455,7 +1455,7 @@ async function checkHooksNow() {
   let files = [];
   try { files = [...new Set(offer.flatMap((id) => AGENTS[id].setup.plan().plans.map((x) => tilde(x.file))))]; } catch { /* listed by Details */ }
   const pick = await vscode.window.showInformationMessage(
-    `Agent Change Review: set up review for ${listNames(offer)}? It adds a hook that saves each file before the agent edits it`
+    `Keep or Undo: set up review for ${listNames(offer)}? It adds a hook that saves each file before the agent edits it`
       + (files.length ? ` (in ${files.join(' and ')}, backed up first)` : '') + ', so you can Keep or Undo each change.',
     'Set Up', 'Details…', 'Not Now', 'Don\'t Ask Again');
   if (pick === 'Set Up') installAgents(offer);
@@ -1480,7 +1480,7 @@ function activate(context) {
     overviewRulerColor: new vscode.ThemeColor('editorOverviewRuler.deletedForeground'),
     overviewRulerLane: vscode.OverviewRulerLane.Left,
   });
-  controller = vscode.comments.createCommentController(CONTROLLER_ID, 'Agent Change Review');
+  controller = vscode.comments.createCommentController(CONTROLLER_ID, 'Keep or Undo');
   statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   statusItem.command = 'agentReview.showChangedFiles';
   // The navigator for the file in front: ↑ change 2/5 ↓ · Accept file · Reject file.
@@ -1602,7 +1602,7 @@ function activate(context) {
   // The original Marketplace extension uses the same command and setting ids: both running at once break
   // each other's reviews, and its hooks would keep running in your agents.
   if (vscode.extensions.getExtension('smithp.change-by-change-review')) {
-    vscode.window.showWarningMessage('The original Agent Change Review extension (smithp) is also installed. Uninstall it and restart: the two conflict, and its hooks stay in your agent settings until it is removed.');
+    vscode.window.showWarningMessage('The original Keep or Undo extension (smithp) is also installed. Uninstall it and restart: the two conflict, and its hooks stay in your agent settings until it is removed.');
   }
   // For the integration tests: the changes the extension tracks for a file.
   return { _test: {

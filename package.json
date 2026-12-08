@@ -1,6 +1,6 @@
 {
-  "name": "agent-change-review",
-  "displayName": "Agent Change Review",
+  "name": "keep-or-undo",
+  "displayName": "Keep or Undo",
   "description": "Review Claude Code and Codex edits Cursor-style: Keep or Undo each change, a file or everything, inline in VS Code. One-click setup, private local storage, and the agent hears what you undid.",
   "version": "0.3.0",
   "icon": "media/icon.png",
@@ -35,134 +35,134 @@
       {
         "command": "agentReview.acceptChange",
         "title": "Keep this change",
-        "category": "Agent Change Review",
+        "category": "Keep or Undo",
         "icon": "$(check)"
       },
       {
         "command": "agentReview.rejectChange",
         "title": "Undo this change",
-        "category": "Agent Change Review",
+        "category": "Keep or Undo",
         "icon": "$(discard)"
       },
       {
         "command": "agentReview.acceptFile",
         "title": "Keep all changes in this file",
-        "category": "Agent Change Review",
+        "category": "Keep or Undo",
         "icon": "$(check-all)"
       },
       {
         "command": "agentReview.rejectFile",
         "title": "Undo all changes in this file",
-        "category": "Agent Change Review",
+        "category": "Keep or Undo",
         "icon": "$(close-all)"
       },
       {
         "command": "agentReview.acceptAll",
         "title": "Keep all changes in all files",
-        "category": "Agent Change Review"
+        "category": "Keep or Undo"
       },
       {
         "command": "agentReview.rejectAll",
         "title": "Undo all changes in all files",
-        "category": "Agent Change Review"
+        "category": "Keep or Undo"
       },
       {
         "command": "agentReview.compare",
         "title": "Review in inline diff (old red, new green)",
-        "category": "Agent Change Review",
+        "category": "Keep or Undo",
         "icon": "$(diff)"
       },
       {
         "command": "agentReview.showChangedFiles",
         "title": "Show files awaiting review",
-        "category": "Agent Change Review"
+        "category": "Keep or Undo"
       },
       {
         "command": "agentReview.nextChange",
         "title": "Next change",
-        "category": "Agent Change Review",
+        "category": "Keep or Undo",
         "icon": "$(chevron-down)"
       },
       {
         "command": "agentReview.previousChange",
         "title": "Previous change",
-        "category": "Agent Change Review",
+        "category": "Keep or Undo",
         "icon": "$(chevron-up)"
       },
       {
         "command": "agentReview.undo",
         "title": "Revert last Keep / Undo decision",
-        "category": "Agent Change Review",
+        "category": "Keep or Undo",
         "icon": "$(discard)"
       },
       {
         "command": "agentReview.redo",
         "title": "Redo last Keep / Undo decision",
-        "category": "Agent Change Review",
+        "category": "Keep or Undo",
         "icon": "$(redo)"
       },
       {
         "command": "agentReview.editorUndo",
         "title": "Undo (your typing and Keep / Undo decisions; pending edits stay)",
-        "category": "Agent Change Review"
+        "category": "Keep or Undo"
       },
       {
         "command": "agentReview.editorRedo",
         "title": "Redo (your typing and Keep / Undo decisions)",
-        "category": "Agent Change Review"
+        "category": "Keep or Undo"
       },
       {
         "command": "agentReview.openPlain",
         "title": "Open as plain editor",
-        "category": "Agent Change Review",
+        "category": "Keep or Undo",
         "icon": "$(go-to-file)"
       },
       {
         "command": "agentReview.snapshotFile",
         "title": "Snapshot this file (review my own edits from now on)",
-        "category": "Agent Change Review"
+        "category": "Keep or Undo"
       },
       {
         "command": "agentReview.refresh",
         "title": "Refresh",
-        "category": "Agent Change Review"
+        "category": "Keep or Undo"
       },
       {
         "command": "agentReview.setUpHooks",
         "title": "Set Up Agent Hooks…",
-        "category": "Agent Change Review"
+        "category": "Keep or Undo"
       },
       {
         "command": "agentReview.removeHooks",
         "title": "Remove Agent Hooks",
-        "category": "Agent Change Review"
+        "category": "Keep or Undo"
       },
       {
         "command": "agentReview.reviewNext",
         "title": "Review next file with changes",
-        "category": "Agent Change Review"
+        "category": "Keep or Undo"
       },
       {
         "command": "agentReview.nextFile",
         "title": "Next file with changes",
-        "category": "Agent Change Review",
+        "category": "Keep or Undo",
         "icon": "$(chevron-right)"
       },
       {
         "command": "agentReview.previousFile",
         "title": "Previous file with changes",
-        "category": "Agent Change Review",
+        "category": "Keep or Undo",
         "icon": "$(chevron-left)"
       },
       {
         "command": "agentReview.undoFileButton",
         "title": "Undo File",
-        "category": "Agent Change Review"
+        "category": "Keep or Undo"
       },
       {
         "command": "agentReview.keepFileButton",
         "title": "Keep File",
-        "category": "Agent Change Review"
+        "category": "Keep or Undo"
       }
     ],
     "viewsContainers": {
@@ -198,17 +198,17 @@
       "comments/commentThread/title": [
         {
           "command": "agentReview.acceptChange",
-          "when": "commentController == agent-change-review",
+          "when": "commentController == keep-or-undo",
           "group": "inline@1"
         },
         {
           "command": "agentReview.rejectChange",
-          "when": "commentController == agent-change-review",
+          "when": "commentController == keep-or-undo",
           "group": "inline@2"
         },
         {
           "command": "agentReview.compare",
-          "when": "commentController == agent-change-review",
+          "when": "commentController == keep-or-undo",
           "group": "inline@3"
         }
       ],
@@ -393,7 +393,7 @@
       }
     ],
     "configuration": {
-      "title": "Agent Change Review",
+      "title": "Keep or Undo",
       "properties": {
         "agentReview.inlineBar": {
           "type": "string",
@@ -494,12 +494,12 @@
         "diffEditor.hideOriginalLineNumbers": {
           "type": "boolean",
           "default": false,
-          "description": "Inline diff: show one column of line numbers (the new file's) instead of old and new side by side. VS Code's diff editor reads this option but does not list it; Agent Change Review registers it and turns it on with forceInlineDiff."
+          "description": "Inline diff: show one column of line numbers (the new file's) instead of old and new side by side. VS Code's diff editor reads this option but does not list it; Keep or Undo registers it and turns it on with forceInlineDiff."
         },
         "diffEditor.renderOverviewRuler": {
           "type": "boolean",
           "default": true,
-          "description": "Show the wide change strip next to the diff editor's scrollbar. VS Code's diff editor reads this option but does not list it; Agent Change Review registers it and turns it off with forceInlineDiff."
+          "description": "Show the wide change strip next to the diff editor's scrollbar. VS Code's diff editor reads this option but does not list it; Keep or Undo registers it and turns it off with forceInlineDiff."
         },
         "diffEditor.lineDecorationsWidth": {
           "type": [
@@ -507,7 +507,7 @@
             "string"
           ],
           "default": 10,
-          "description": "Width of the column between the line numbers and the code in diff editors (pixels, or a string like \"1.5ch\"). VS Code's diff editor reads this option but does not list it; Agent Change Review registers it and, with forceInlineDiff, sets it so the review lines up with the plain editor (whose fold arrows take 16px more)."
+          "description": "Width of the column between the line numbers and the code in diff editors (pixels, or a string like \"1.5ch\"). VS Code's diff editor reads this option but does not list it; Keep or Undo registers it and, with forceInlineDiff, sets it so the review lines up with the plain editor (whose fold arrows take 16px more)."
         }
       }
     }

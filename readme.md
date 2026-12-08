@@ -1,4 +1,4 @@
-# Agent Change Review
+# Keep or Undo
 
 **Review Claude Code and Codex edits in VS Code, change by change, the way Cursor does it.**
 
@@ -6,12 +6,12 @@ When Claude Code or Codex edits your files, see the old lines in red and the new
 
 ## Get started
 
-1. Install **Agent Change Review** from the Extensions view (Marketplace or Open VSX).
+1. Install **Keep or Undo** from the Extensions view (Marketplace or Open VSX).
 2. Click **Set Up** in the notification that appears. It names the agents it found (Claude Code, Codex or both) and the files it will change; **Details…** shows every hook entry first.
 3. Claude Code: start a new session (or run `/hooks`). Codex: restart it and trust the new hooks in `/hooks` or **Settings > Hooks**.
 4. Let the agent edit something. Pick a file in the **Agent Changes** list (under the Claude Code chat when that is in the side bar) and Keep or Undo.
 
-Missed the notification? Run **Agent Change Review: Set Up Agent Hooks…** from the Command Palette. Installing Claude Code or Codex later brings the offer back for that agent. **Remove Agent Hooks** takes the entries out again at any time.
+Missed the notification? Run **Keep or Undo: Set Up Agent Hooks…** from the Command Palette. Installing Claude Code or Codex later brings the offer back for that agent. **Remove Agent Hooks** takes the entries out again at any time.
 
 ## Requirements
 
@@ -34,7 +34,7 @@ Keep leaves the current text and marks the change reviewed. Undo puts the origin
 
 Differences from Cursor that VS Code imposes: extensions can't float buttons inside the editor, so Undo / Keep are a link row under each change rather than a box at its bottom-right corner; title-bar buttons can't show changing text, so the `1 of 3` / `2 of 5` counts are in the status bar, and VS Code shows at most 7 extension buttons there (Claude Code uses 2), so there are ‹ › file arrows but no ⌃ ⌄ change arrows (F7 / Shift+F7 move between changes); and the review is a diff tab rather than the plain editor (set `openAs` to `highlights` to stay in the plain editor; old lines then show on hover).
 
-The Command Palette has the rest under **Agent Change Review**: Keep / Undo all changes in all files, Review next file, Review in inline diff, Open as plain editor, Snapshot this file (review your own edits from now on), Refresh, Set Up / Remove Agent Hooks.
+The Command Palette has the rest under **Keep or Undo**: Keep / Undo all changes in all files, Review next file, Review in inline diff, Open as plain editor, Snapshot this file (review your own edits from now on), Refresh, Set Up / Remove Agent Hooks.
 
 ### Keyboard shortcuts
 
@@ -80,7 +80,7 @@ A change to a content never seen before (a `git pull`, your own edits elsewhere)
 
 ## Settings
 
-Open Settings and search for **Agent Change Review**.
+Open Settings and search for **Keep or Undo**.
 
 | Setting | Default | What it controls |
 |---|---|---|
@@ -153,7 +153,7 @@ rm -rf ~/.agent-change-review
 ```sh
 node test/run.js          # unit + smoke tests, each with a throwaway HOME
 node scripts/package.js   # dist/*.vsix and its SHA-256, built with the system zip (no npm download)
-code --install-extension dist/agent-change-review-<version>.vsix
+code --install-extension dist/keep-or-undo-<version>.vsix
 ```
 
 Releases are packaged and published with the official tools (see [PUBLISHING.md](PUBLISHING.md)).

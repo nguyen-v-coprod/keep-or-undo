@@ -4,7 +4,7 @@
 
 Security hardening; the review engine is unchanged.
 
-- **New identity, so it can sit next to the original:** published as **Agent Change Review** (`nguyen-v.agent-change-review`). Commands, settings, views and context keys are now `agentReview.*` (were `agentChangeReview.*`, shared with Change-by-Change Review); settings under the old names are not carried over.
+- **New identity, so it can sit next to the original:** published as **Keep or Undo** (`nguyen-v.keep-or-undo`). Commands, settings, views and context keys are now `agentReview.*` (were `agentChangeReview.*`, shared with Change-by-Change Review); settings under the old names are not carried over.
 
 - **One-click setup:** at start the extension finds Claude Code and Codex (their VS Code extensions, `~/.claude`, `~/.codex`) and offers **Set Up** for those not set up yet, naming the files it changes; **Details…** lists every entry. Installing an agent later brings the offer back. A newer hook copy is put in place without asking when it adds no hook entries.
 - **The agent hears about your review:** at your next message the Claude Code and Codex hooks (`UserPromptSubmit`, new) tell the session that made a change which changes you kept or undid, with the undone lines, so it doesn't redo a rejected change. Taken-back decisions aren't sent. Setting `agentReview.tellAgent` (default on). Records now keep every session that edited a file.

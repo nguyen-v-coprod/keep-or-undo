@@ -44,7 +44,7 @@ test('the note: paths relative to the project, sizes capped, odd characters made
   const hunks = Array.from({ length: 12 }, (_, i) => ({ line: i + 1, theirs: long, now: [] }));
   const note = decisions.text([undid({ hunks }), { path: path.join(home, 'proj', 'evil\nname\u0007.js'), action: 'kept', sessions: ['s1'], hunks: [{ line: 1 }] },
     { path: '/elsewhere/b.js', action: 'undid', deleted: true, sessions: ['s1'], hunks: [] }], path.join(home, 'proj'));
-  assert.match(note, /^Agent Change Review: since your last turn/);
+  assert.match(note, /^Keep or Undo: since your last turn/);
   assert.match(note, /\n- src\/a\.js: UNDID your changes \(lines 1, 2/);
   assert.match(note, /… \(14 more lines\)/);
   assert.match(note, /… and 4 more changes in this file/);
