@@ -229,8 +229,10 @@ function restorePlan(session, time) {
   let p;
   try { p = turns.plan(session, time); } catch { return []; }
   const out = [];
+  const mine = windowSessions.has(session) && outsideOn();
   for (const f of p.files) {
-    if (!inScope(f.path)) continue;
+    if (!mine && !inScope(f.path)) continue;
+    if (placeGone(f.path)) continue;
     const now = diskText(f.path);
     if (now === f.before) continue;
     if (now === undefined && f.before !== null) continue; // binary or unreadable now: can't put text back safely
@@ -373,10 +375,11 @@ function checkpointsState() {
   if (!checkpointsOn()) return { list: [], redo: null };
   let all = [];
   try { all = turns.list(); } catch { /* none yet */ }
-  const list = all.filter((t) => Object.keys(t.files).some((p) => inScope(p))).reverse().slice(0, 30).map((t) => ({
+  const counts = (t) => (windowSessions.has(t.session) && outsideOn() ? Object.keys(t.files) : Object.keys(t.files).filter((p) => inScope(p)));
+  const list = all.filter((t) => counts(t).length).reverse().slice(0, 30).map((t) => ({
     id: t.id, prompt: t.prompt || '(message from before the hook was set up)', at: t.at,
     agent: t.source === 'codex' ? 'Codex' : 'Claude Code',
-    files: Object.keys(t.files).filter((p) => inScope(p)).length,
+    files: counts(t).length,
     undone: !!(lastRestore && lastRestore.session === t.session && t.at >= lastRestore.time && t.at < lastRestore.when),
   }));
   return { list, redo: lastRestore ? lastRestore.label : null };
@@ -406,6 +409,7 @@ function refresh(fsPath) {
 function computeChanges(fsPath) {
   const rec = store.read(fsPath);
   if (!rec) { files.delete(fsPath); return; }
+  if (placeGone(fsPath)) { store.remove(fsPath); files.delete(fsPath); return; }
   const text = currentText(fsPath);
   if (text === null && !rec.existed) { files.delete(fsPath); return; } // Claude's new file isn't written yet
   let hunks = D.hunksOf(rec.text, text ?? '');
@@ -442,10 +446,16 @@ function settle(fsPath) {
   }
 }
 
-// Only files in this window's workspace folders (or open in one of its editors) are reviewed, accepted or
-// rejected here. Upstream acted on every record on the machine, so Reject All in one window rewrote files in
-// other projects, and a planted record could point Reject at any path.
-function inScope(fsPath) {
+// Which files this window reviews, accepts and rejects. Upstream acted on every record on the machine, so
+// Reject All in one window rewrote files in other projects, and a planted record could point Reject at any
+// path. Here it is, like Cursor, every file this window's agents changed:
+// - files in the window's workspace folders (or open in one of its editors);
+// - and files anywhere else (a git worktree, a temp folder) changed by an agent session that worked in this
+//   workspace: one that has a message here (its working folder was in the workspace) or a reviewed file in
+//   it. Other projects' sessions stay out. agentReview.includeOutsideWorkspace turns the second part off.
+let windowSessions = new Set();
+
+function inWorkspace(fsPath) {
   if (typeof fsPath !== 'string' || !path.isAbsolute(fsPath)) return false;
   const norm = store.normalize(fsPath);
   for (const f of vscode.workspace.workspaceFolders || []) {
@@ -453,13 +463,66 @@ function inScope(fsPath) {
     const rel = path.relative(store.normalize(f.uri.fsPath), norm);
     if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return true;
   }
-  return !!openDoc(fsPath);
+  return false;
+}
+
+function outsideOn() { return config().get('includeOutsideWorkspace', true) !== false; }
+
+// `rec`: the file's record when the caller has it (undefined: read it).
+function inScope(fsPath, rec) {
+  if (typeof fsPath !== 'string' || !path.isAbsolute(fsPath)) return false;
+  if (inWorkspace(fsPath) || openDoc(fsPath)) return true;
+  if (!outsideOn() || !windowSessions.size) return false;
+  const r = rec === undefined ? store.read(fsPath) : rec;
+  return !!r && store.sessionsOf(r).some((x) => windowSessions.has(x));
+}
+
+// The agent sessions that worked in this workspace (see inScope).
+function findWindowSessions(recs) {
+  const out = new Set();
+  for (const rec of recs) if (inWorkspace(rec.path)) for (const x of store.sessionsOf(rec)) out.add(x);
+  try { for (const t of turns.list()) if (t.cwd && (inWorkspace(t.cwd) || isWorkspaceFolder(t.cwd))) out.add(t.session); } catch { /* no checkpoints */ }
+  return out;
+}
+
+function isWorkspaceFolder(dir) {
+  const norm = store.normalize(dir);
+  return (vscode.workspace.workspaceFolders || []).some((f) => f.uri.scheme === 'file' && store.normalize(f.uri.fsPath) === norm);
+}
+
+// Where a file outside the workspace is, in a word or two for the list: the worktree's name, "temp", or its folder.
+function whereOutside(fsPath) {
+  return inWorkspace(fsPath) ? '' : outsidePlace(fsPath).label;
+}
+
+// The folder a file outside the workspace lives in, as a whole: the worktree, the folder made in the temp
+// folder, else the file's own folder; and its label for the list.
+function outsidePlace(fsPath) {
+  const wt = /^(.*[\\/](?:\.claude[\\/]worktrees|\.worktrees|worktrees)[\\/]([^\\/]+))[\\/]/.exec(fsPath);
+  if (wt) return { root: wt[1], label: `worktree ${wt[2]}` };
+  for (const tmp of new Set([os.tmpdir(), '/tmp'])) {
+    const rel = path.relative(tmp, fsPath);
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+      const top = rel.split(/[\\/]/)[0];
+      return { root: top === rel ? path.dirname(fsPath) : path.join(tmp, top), label: 'temp' };
+    }
+  }
+  return { root: path.dirname(fsPath), label: path.basename(path.dirname(fsPath)) };
+}
+
+// A file outside the workspace whose worktree or temp folder was removed since (a merged worktree, a cleaned
+// temp folder): nothing there to review, and putting it back would bring back one file of a folder that's gone.
+function placeGone(fsPath) {
+  if (inWorkspace(fsPath) || openDoc(fsPath)) return false;
+  try { return !fs.statSync(outsidePlace(fsPath).root).isDirectory(); } catch { return true; }
 }
 
 function refreshAll() {
   const seen = new Set();
-  for (const rec of store.all()) {
-    if (!inScope(rec.path)) continue;
+  const recs = store.all();
+  windowSessions = findWindowSessions(recs);
+  for (const rec of recs) {
+    if (!inScope(rec.path, rec)) continue;
     seen.add(rec.path); refresh(rec.path);
   }
   for (const p of [...files.keys()]) if (!seen.has(p)) files.delete(p);
@@ -935,7 +998,7 @@ function activePath() {
 // so Cmd+Z in the editor can take the change back.
 async function setFileText(fsPath, target) {
   if (!inScope(fsPath)) {
-    vscode.window.showWarningMessage(`Keep or Undo: refused to write ${fsPath}, which is outside this window's workspace.`);
+    vscode.window.showWarningMessage(`Keep or Undo: refused to write ${fsPath}, which is outside this window's workspace and wasn't changed by an agent working in it.`);
     return false;
   }
   writing.set(fsPath, (writing.get(fsPath) || 0) + 1);
@@ -1285,7 +1348,9 @@ async function acceptAll() {
 async function rejectAll() {
   const paths = [...files.keys()];
   if (!paths.length) return;
-  const pick = await vscode.window.showWarningMessage(`Put back every pending change in ${paths.length} file${paths.length === 1 ? '' : 's'}?`, { modal: true }, 'Undo All');
+  const outside = paths.filter((p) => !inWorkspace(p)).map((p) => tilde(p));
+  const pick = await vscode.window.showWarningMessage(`Put back every pending change in ${paths.length} file${paths.length === 1 ? '' : 's'}?`,
+    { modal: true, ...(outside.length ? { detail: `Including ${outside.length === 1 ? 'this file' : 'these files'} outside the workspace:\n${outside.join('\n')}` } : {}) }, 'Undo All');
   if (pick !== 'Undo All') return;
   await act('Undo all files', paths, async () => {
     for (const p of paths) {
@@ -1404,7 +1469,7 @@ function filesState() {
     let added = 0, removed = 0;
     for (const h of e.hunks) { added += h.newLines.length; removed += h.oldLines.length; }
     return {
-      path: p, rel: rels[i], name: names[i], added, removed, created: !e.rec.existed,
+      path: p, rel: rels[i], name: names[i], added, removed, created: !e.rec.existed, where: whereOutside(p),
       icon: filesView.iconFor(path.basename(p)),
       sources: (e.rec.sources || ['claude']).map((s) => s === 'codex' ? 'Codex' : s === 'manual' ? 'Manual' : 'Claude Code').join(' + '),
     };

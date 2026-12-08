@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2
+
+- **Files outside the workspace, like Cursor:** files an agent session working in this window changed elsewhere (a git worktree such as `.claude/worktrees/…`, a temp folder) are now listed and can be reviewed, kept, undone and restored. They are tagged with where they are, and Undo All names them before it acts. A session counts as this window's when it changed a file in the workspace or was started there; other sessions' files outside the workspace are still never shown or written. Setting `agentReview.includeOutsideWorkspace` (default on).
+  When the worktree or temp folder is removed later, its files leave the list (not shown as deleted), and Restore doesn't bring them back.
+  Edits made with the agent's edit tools are tracked anywhere. Changes made by shell commands are seen only inside a git repository, which a worktree is but a temp folder usually isn't.
+
 ## 0.4.1
 
 - **Works in dev containers (and over SSH, in WSL) without Node.js installed:** on macOS and Linux the hook now runs through `capture.sh`, which uses `node` from the PATH, else the Node.js that VS Code's server ships, else VS Code itself. Before, a container without Node.js recorded nothing. Hook entries from earlier versions are updated in place, without asking.

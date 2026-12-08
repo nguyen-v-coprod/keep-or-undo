@@ -104,6 +104,7 @@ Open Settings and search for **Keep or Undo**.
 | `agentReview.cursorColors` | `true` | Cursor's diff colours: flat green new lines, flat red old lines, brighter Undo / Keep links. VS Code only takes colours from `workbench.colorCustomizations`, so they are added there under your current theme's name, never over a colour you set. They apply to every diff editor and every CodeLens. Turn off to remove exactly what was added. |
 | `agentReview.panelLocation` | `besideClaude` | Where the Agent Changes list goes: under Claude Code's chat in the side bar, like Cursor (run **Claude Code: Open in Side Bar** to have the chat there), or `bottomPanel`. While Claude Code opens as an editor tab, or without Claude Code, it is in the bottom panel. You can also drag it anywhere; VS Code remembers. |
 | `agentReview.checkpoints` | `true` | Save the files' states before each message, for **Restore** in the Checkpoints list (see *Checkpoints*). Off: nothing is saved and the list is hidden. |
+| `agentReview.includeOutsideWorkspace` | `true` | Also list files outside the workspace (a git worktree, a temp folder) that an agent session working in this window changed. |
 | `agentReview.completeRewind` | `ask` | After Claude Code's rewind, also put back what its shell commands changed since: `ask`, `always` or `never`. |
 | `agentReview.tellAgent` | `true` | At your next message, tell Claude Code or Codex which of its changes you kept or undid (see *What the agent hears about your review*). |
 | `agentReview.codeLens` | `true` | Show Undo / Keep links under each change. |
@@ -143,7 +144,7 @@ A security-hardened fork of [Change-by-Change Review](https://marketplace.visual
 | Stored copies | `~/.claude-review/`, default permissions (often world-readable), unresolved copies kept forever, left behind on uninstall | `~/.agent-change-review/`, dirs `0700` / files `0600`, unresolved copies dropped after 30 days, folder deleted on uninstall |
 | Secrets | `.env`, keys etc. copied like any file (shell snapshots include every untracked file) | `.env*`, `*.pem`, `*.key`, `id_rsa`, `.npmrc`, `credentials`, `~/.ssh/…` and similar are never copied |
 | Git | `git status` / `cat-file --filters` in the agent's folder can run a repo's `core.fsmonitor` or filter-driver programs | fsmonitor forced off, every filter driver emptied, submodules skipped; files with a `filter` attribute (LFS, git-crypt) are left out of review |
-| Undo scope | Undo All (upstream: Reject All) acts on every record on the machine; a planted record could point it at any path | Only files in this window's workspace (or open in it); records whose name doesn't match their path's hash are ignored |
+| Undo scope | Undo All (upstream: Reject All) acts on every record on the machine; a planted record could point it at any path | Files in this window's workspace (or open in it), plus files elsewhere changed by an agent session working in it; records whose name doesn't match their path's hash are ignored |
 | Hook command | `node "<path>"` (no escaping) | Shell-quoted path; on macOS / Linux it finds a Node.js itself, so it works in dev containers without one installed |
 
 ## Data and limits
@@ -153,7 +154,7 @@ A security-hardened fork of [Change-by-Change Review](https://marketplace.visual
 - Sensitive files (see `SENSITIVE_NAMES` / `SENSITIVE_DIRS` in `lib/store.js`) are never copied, so an agent's edits to them can't be reviewed here: use `git diff`.
 - Files with a Git `filter` attribute (Git LFS, git-crypt) are not captured from shell commands.
 - Text files only; binary files and files over 5 MB are skipped. Shell capture skips Git-ignored files and has a 50 MiB budget for files that already differ from Git.
-- Only files in the window's workspace folders (or open in its editors) are shown and can be accepted or rejected there.
+- A window shows, and can accept or reject, files in its workspace folders (or open in its editors), and, like Cursor, every other file changed by an agent session working in it: a session that changed a file in the workspace or was started there. Files in a git worktree or a temp folder are tagged with where they are (`worktree fix-bug`, `temp`). Undo All names them before it acts. Setting `agentReview.includeOutsideWorkspace` turns this off. Files other sessions changed outside the workspace are never shown or written. When such a worktree or temp folder is removed, its files leave the list and Restore skips them. Outside a git repository (most temp folders), only the agent's edit tools are tracked, not its shell commands.
 - `CHANGE_REVIEW_DIR` moves the store (set it for VS Code and both agents, and install the hooks by hand).
 
 ## Uninstall

@@ -2,7 +2,7 @@
   "name": "keep-or-undo",
   "displayName": "Keep or Undo",
   "description": "Review Claude Code and Codex edits Cursor-style: Keep or Undo each change, a file or everything, inline in VS Code. One-click setup, private local storage, and the agent hears what you undid.",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "icon": "media/icon.png",
   "publisher": "nguyen-v",
   "author": "Smith Pateliya (original); coprod (hardened fork)",
@@ -524,6 +524,11 @@
           "type": "boolean",
           "default": true,
           "description": "Checkpoints: before each message you send, save how every file the agent then changes looked (its edit tools, apply_patch, and shell commands in a git repository), so Restore in the Checkpoints list puts them all back to that moment, like Cursor's Restore checkpoint. Kept for 14 days, privately, in ~/.agent-change-review/turns. Off: nothing is saved and the list is hidden."
+        },
+        "agentReview.includeOutsideWorkspace": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Also list files outside this window's folders that an agent session working here changed, such as files in a git worktree or a temp folder. Off: only files inside the workspace are shown."
         },
         "agentReview.completeRewind": {
           "type": "string",

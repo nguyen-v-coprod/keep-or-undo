@@ -10,6 +10,7 @@ const { sandbox } = require('./helpers');
 const home = sandbox();
 
 const workspace = path.join(home, 'ws');
+const configValues = {};
 const outside = path.join(home, 'elsewhere');
 fs.mkdirSync(workspace, { recursive: true });
 fs.mkdirSync(outside, { recursive: true });
@@ -39,7 +40,7 @@ const vscode = {
     workspaceFolders: [{ uri: Uri.file(workspace) }],
     asRelativePath: (p) => path.relative(workspace, typeof p === 'string' ? p : p.fsPath),
     textDocuments: [],
-    getConfiguration: () => ({ get: (k, d) => d, update: (...a) => { calls.configUpdates.push(a); return refuseSettings ? Promise.reject(new Error('not a registered configuration')) : Promise.resolve(); } }),
+    getConfiguration: () => ({ get: (k, d) => (k in configValues ? configValues[k] : d), update: (...a) => { calls.configUpdates.push(a); return refuseSettings ? Promise.reject(new Error('not a registered configuration')) : Promise.resolve(); } }),
     onDidChangeTextDocument: event(), onWillSaveTextDocument: (fn) => { calls.willSave = fn; return disposable; }, onDidOpenTextDocument: event(), onDidCloseTextDocument: event(), onDidChangeConfiguration: event(),
     registerTextDocumentContentProvider: () => disposable,
     openTextDocument: (uri) => { calls.opened.push(uri.fsPath); return Promise.resolve({ uri, getText: () => fs.readFileSync(uri.fsPath, 'utf8'), positionAt: (o) => ({ offset: o }), save: () => Promise.resolve(true) }); },
@@ -100,12 +101,12 @@ test('an agent found later is offered alone, and set up in one click', { skip: p
   fs.rmSync(path.join(home, '.codex'), { recursive: true, force: true });
 });
 
-test('Reject All only touches files inside the workspace', async () => {
+test('Reject All leaves alone files outside the workspace that no session working here changed', async () => {
   const inside = path.join(workspace, 'a.txt');
   const out = path.join(outside, 'b.txt');
-  for (const f of [inside, out]) {
+  for (const [f, session] of [[inside, 's'], [out, 'stranger']]) {
     fs.writeFileSync(f, 'old\n');
-    store.capture(f, 's');
+    store.capture(f, session);
     fs.writeFileSync(f, 'new\n');
   }
   calls.commands.get('agentReview.refresh')();
@@ -118,6 +119,66 @@ test('Reject All only touches files inside the workspace', async () => {
   await calls.commands.get('agentReview.rejectFile')({ fsPath: out });
   assert.strictEqual(fs.readFileSync(out, 'utf8'), 'new\n');
   assert.ok(calls.warn.some((m) => /outside this window's workspace/.test(m)));
+});
+
+test('like Cursor: files a session working here changed in a worktree or temp folder are listed and can be undone', async () => {
+  const tree = path.join(outside, 'repo', '.claude', 'worktrees', 'fix-bug');
+  fs.mkdirSync(tree, { recursive: true });
+  const mine = path.join(tree, 'main.c');
+  const theirs = path.join(outside, 'theirs.txt');
+  for (const [f, session] of [[mine, 's'], [theirs, 'stranger']]) {
+    fs.writeFileSync(f, 'old\n');
+    store.capture(f, session);
+    fs.writeFileSync(f, 'new\n');
+  }
+  const inside = path.join(workspace, 'w.txt'); // makes 's' a session of this window
+  fs.writeFileSync(inside, 'x\n'); store.capture(inside, 's'); fs.writeFileSync(inside, 'y\n');
+
+  const posted = [];
+  let onMessage;
+  calls.panelProvider.resolveWebviewView({
+    webview: { options: {}, html: '', onDidReceiveMessage: (fn) => { onMessage = fn; return disposable; }, postMessage: (m) => { posted.push(m); return Promise.resolve(true); } },
+    onDidChangeVisibility: event(), onDidDispose: event(), visible: true, badge: undefined,
+  });
+  calls.commands.get('agentReview.refresh')();
+  await onMessage({ type: 'ready' });
+  const rows = posted.filter((m) => m.type === 'state').pop().files;
+  const row = rows.find((f) => f.path === mine);
+  assert.ok(row, 'the worktree file is listed');
+  assert.strictEqual(row.where, 'worktree fix-bug');
+  assert.ok(!rows.some((f) => f.path === theirs), 'another session\'s file is not');
+  assert.strictEqual(rows.find((f) => f.path === inside).where, '');
+
+  calls.opened.length = 0;
+  warnAnswer = 'Undo All';
+  await calls.commands.get('agentReview.rejectAll')();
+  assert.ok(calls.opened.includes(mine), 'the worktree file was put back');
+  assert.ok(!calls.opened.includes(theirs));
+  assert.strictEqual(fs.readFileSync(theirs, 'utf8'), 'new\n');
+
+  // Turned off, only the workspace counts again.
+  fs.writeFileSync(mine, 'old\n'); store.capture(mine, 's'); fs.writeFileSync(mine, 'newer\n');
+  configValues.includeOutsideWorkspace = false;
+  try {
+    calls.commands.get('agentReview.refresh')();
+    await onMessage({ type: 'ready' });
+    assert.ok(!posted.filter((m) => m.type === 'state').pop().files.some((f) => f.path === mine));
+    await calls.commands.get('agentReview.rejectFile')({ fsPath: mine });
+    assert.strictEqual(fs.readFileSync(mine, 'utf8'), 'newer\n');
+  } finally { delete configValues.includeOutsideWorkspace; }
+
+  // The worktree is removed (merged): its files leave the list instead of showing as deleted, and Undo All
+  // won't bring one back into a folder that's gone.
+  calls.commands.get('agentReview.refresh')();
+  await onMessage({ type: 'ready' });
+  assert.ok(posted.filter((m) => m.type === 'state').pop().files.some((f) => f.path === mine), 'listed again');
+  fs.rmSync(tree, { recursive: true });
+  calls.commands.get('agentReview.refresh')();
+  await onMessage({ type: 'ready' });
+  assert.ok(!posted.filter((m) => m.type === 'state').pop().files.some((f) => f.path === mine), 'gone with its worktree');
+  assert.strictEqual(store.read(mine), null, 'its record is dropped');
+  await calls.commands.get('agentReview.rejectAll')();
+  assert.ok(!fs.existsSync(tree), 'the worktree is not brought back');
 });
 
 test('a rewind to an unreviewed moment brings its diffs back; agent edits are never taken for one', async () => {
