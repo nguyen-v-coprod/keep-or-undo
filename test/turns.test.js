@@ -138,6 +138,47 @@ test('a shell command left running in the background: its later changes are reco
     assert.ok(bash.running().includes(repo), 'the repository is still marked as changing');
   });
 
+test('a command run from a submodule that cds to the top repository (and the other way) is seen in both',
+  { skip: process.platform === 'win32' }, () => {
+    const store = require('../lib/store');
+    const g = (dir, ...args) => execFileSync('git', ['-c', 'protocol.file.allow=always', '-C', dir, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const lib = path.join(home, 'libsrc');
+    fs.mkdirSync(lib, { recursive: true });
+    g(lib, 'init', '-q', '-b', 'main');
+    fs.writeFileSync(path.join(lib, 'lib.c'), 'L1\n');
+    g(lib, 'add', '.'); g(lib, 'commit', '-q', '-m', 'lib');
+    const top = path.join(home, 'fw');
+    fs.mkdirSync(top, { recursive: true });
+    g(top, 'init', '-q', '-b', 'main');
+    fs.writeFileSync(path.join(top, 'gen.py'), 'print(1)\n');
+    g(top, 'add', '.'); g(top, 'commit', '-q', '-m', 'top');
+    g(top, 'submodule', 'add', '-q', lib, 'ext/lib');
+    g(top, 'commit', '-q', '-m', 'sub');
+    const sub = path.join(top, 'ext', 'lib');
+    const hook = (event) => execFileSync(process.execPath, [path.join(__dirname, '..', 'hook', 'capture.js')],
+      { input: JSON.stringify({ session_id: 'gen', tool_name: 'Bash', ...event }), env: { ...process.env, CLAUDE_PROJECT_DIR: '' } });
+
+    // The shell sits in the submodule; the command goes to the top and runs a generator there.
+    const run = { cwd: sub, tool_use_id: 'g1', tool_input: { command: `cd ${top} && python3 gen.py` } };
+    hook({ ...run, hook_event_name: 'PreToolUse' });
+    fs.mkdirSync(path.join(top, 'out'));
+    fs.writeFileSync(path.join(top, 'out', 'generated.h'), '#define X 1\n');
+    fs.writeFileSync(path.join(sub, 'lib.c'), 'L2\n');
+    hook({ ...run, hook_event_name: 'PostToolUse' });
+    const made = store.read(path.join(top, 'out', 'generated.h'));
+    assert.ok(made && made.existed === false, 'the generated file in the top repository is new');
+    assert.strictEqual(store.read(path.join(sub, 'lib.c')).text, 'L1\n', 'the submodule file, from before');
+
+    // From the top, a command that writes into a submodule.
+    store.resolve(path.join(sub, 'lib.c'), 'L2\n');
+    const run2 = { cwd: top, tool_use_id: 'g2', tool_input: { command: 'make vendor' } };
+    hook({ ...run2, hook_event_name: 'PreToolUse' });
+    fs.writeFileSync(path.join(sub, 'lib.c'), 'L3\n');
+    hook({ ...run2, hook_event_name: 'PostToolUse' });
+    const rec = store.read(path.join(sub, 'lib.c'));
+    assert.deepStrictEqual({ base: rec.text, resolved: !!rec.resolved }, { base: 'L2\n', resolved: false });
+  });
+
 test('prune drops old turns and the contents only they used', () => {
   // s1's turns are 30 days old; the other sessions' are recent.
   const s1 = turns.list().filter((t) => t.session === 's1');

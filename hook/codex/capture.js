@@ -56,7 +56,7 @@ function captureEvent(event) {
     if (pre) {
       for (const file of shellPatchPaths(ti.command, cwd)) captureFile(session, file); // reviewed outside git too
       const workdir = typeof (ti.workdir || ti.cwd) === 'string' ? (ti.workdir || ti.cwd) : '.';
-      bash.before(path.resolve(cwd, workdir), key);
+      bash.before(path.resolve(cwd, workdir), key, undefined, ti.command);
     } else if (event.hook_event_name === 'PostToolUse') bash.after(key, session, store.storeDir(), 'codex');
     return;
   }

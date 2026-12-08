@@ -55,7 +55,7 @@ process.stdin.on('end', () => {
         || crypto.createHash('sha256').update(`${session}\0${ti.command}`).digest('hex').slice(0, 32));
       if (event.hook_event_name === 'PostToolUse' && ti.run_in_background === true) bash.keepOpen(key, session);
       else if (/^PostToolUse/.test(event.hook_event_name || '')) bash.after(key, session);
-      else if (event.hook_event_name === 'PreToolUse') bash.before(cwd, key);
+      else if (event.hook_event_name === 'PreToolUse') bash.before(cwd, key, undefined, ti.command);
       return;
     }
     const pre = event.hook_event_name === 'PreToolUse';

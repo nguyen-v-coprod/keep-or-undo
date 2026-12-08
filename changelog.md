@@ -1,10 +1,14 @@
 # Changelog
 
+## 0.4.4
+
+- **Files a script generates are seen even when the shell sits in another repository:** a command was only checked in the repository of the folder its shell was in. When Claude's shell was in a submodule and it ran `cd /project && python3 generate.py`, the files generated in the project were missed. Commands are now checked in every repository they can reach: the shell's, the folders they `cd` into, the project folder, the repository above a submodule and its submodules. Only the first gets the line-ending scan, so the others add one `git status` each.
+- **Shell commands Claude runs in the background are covered:** Claude Code reports a background command (`run_in_background`) as soon as it starts, so its changes were missed, and the next command then took them as the starting point. Its changes are now recorded at the session's next edit, shell command or message, for up to an hour after it started.
+- **No more two-tone green:** a file with agent changes opened in a diff editor that isn't the review (Source Control, Claude Code's diff, the Timeline) got the review's green on top of that diff's own, which marks other lines, so some lines showed a double layer. The review's colours now stay out of other diff editors.
+
 ## 0.4.3
 
 - **The changed files and the checkpoints fold like a dropdown:** click the chevron next to **Files** or **Checkpoints** (each shows its count). The panel remembers which ones are folded.
-- **Shell commands Claude runs in the background are covered:** Claude Code reports a background command (`run_in_background`) as soon as it starts, so its changes were missed, and the next command then took them as the starting point. Its changes are now recorded at the session's next edit, shell command or message, for up to an hour after it started.
-- **No more two-tone green:** a file with agent changes opened in a diff editor that isn't the review (Source Control, Claude Code's diff, the Timeline) got the review's green on top of that diff's own, which marks other lines, so some lines showed a double layer. The review's colours now stay out of other diff editors.
 
 ## 0.4.2
 

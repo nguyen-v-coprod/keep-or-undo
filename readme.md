@@ -19,6 +19,7 @@ Missed the notification? Run **Keep or Undo: Set Up Agent Hooks…** from the Co
 - Claude Code, Codex, or both.
 - Node.js to run the hook, a small Node script. On macOS and Linux none needs to be installed: the hook uses `node` from the `PATH` if there is one, else the Node.js that VS Code's server ships (dev containers, SSH, WSL), else VS Code itself. On Windows, Node.js on the `PATH` where your agent runs (`node --version`).
 - Shell-command capture needs a Git repository. Edits made with Claude Code's edit tools or Codex's `apply_patch` are captured anywhere.
+- A shell command is checked in every repository it can reach: the one its shell is in, the folders it `cd`s into, the agent's project folder, the repository those are submodules of, and that repository's submodules. Files git ignores (build folders) are not captured from shell commands.
 
 If you used **Change-by-Change Review** (publisher `smithp`), uninstall it and restart VS Code first: both would capture the same edits.
 
