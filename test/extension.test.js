@@ -1,0 +1,395 @@
+'use strict';
+// Loads extension.js against a minimal stand-in for the VS Code API: activation must not throw, must not
+// touch the agents' settings, and Reject must never write outside the workspace.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const Module = require('module');
+const { sandbox } = require('./helpers');
+const home = sandbox();
+
+const workspace = path.join(home, 'ws');
+const outside = path.join(home, 'elsewhere');
+fs.mkdirSync(workspace, { recursive: true });
+fs.mkdirSync(outside, { recursive: true });
+
+const calls = { info: [], warn: [], opened: [], commands: new Map(), configUpdates: [], executed: [] };
+let refuseSettings = false;
+let warnAnswer;
+let infoAnswer;
+const disposable = { dispose() {} };
+const event = () => () => disposable;
+class EventEmitter { constructor() { this.event = event(); } fire() {} dispose() {} }
+class Range { constructor(a, b, c, d) { Object.assign(this, { start: { line: a, character: b }, end: { line: c, character: d } }); } }
+const Uri = { file: (p) => ({ scheme: 'file', fsPath: p, with() { return this; }, toString: () => `file://${p}` }), parse: (s) => ({ scheme: s.split(':')[0], fsPath: '', with() { return this; } }) };
+const statusItems = [];
+const item = () => { const it = { text: '', shown: false, show() { this.shown = true; }, hide() { this.shown = false; }, dispose() {} }; statusItems.push(it); return it; };
+const vscode = {
+  EventEmitter, Range, Uri,
+  Position: class { constructor(l, c) { this.line = l; this.character = c; } },
+  ThemeColor: class {}, Hover: class {}, CodeLens: class { constructor(range, command) { this.range = range; this.command = command; } }, TreeItem: class {}, WorkspaceEdit: class { replace() {} },
+  MarkdownString: class { appendMarkdown() { return this; } appendCodeblock() { return this; } },
+  TabInputText: class {}, TabInputTextDiff: class {}, Selection: class { constructor(a, b) { this.active = a; this.anchor = b; } },
+  TextEditorRevealType: { InCenter: 2, InCenterIfOutsideViewport: 1 },
+  OverviewRulerLane: { Left: 1 }, StatusBarAlignment: { Left: 1 }, ConfigurationTarget: { Global: 1 },
+  CommentThreadCollapsibleState: { Collapsed: 0, Expanded: 1 }, CommentMode: { Preview: 1 },
+  TextDocumentChangeReason: { Undo: 1, Redo: 2 }, TreeItemCollapsibleState: { None: 0, Expanded: 2 },
+  workspace: {
+    workspaceFolders: [{ uri: Uri.file(workspace) }],
+    asRelativePath: (p) => path.relative(workspace, typeof p === 'string' ? p : p.fsPath),
+    textDocuments: [],
+    getConfiguration: () => ({ get: (k, d) => d, update: (...a) => { calls.configUpdates.push(a); return refuseSettings ? Promise.reject(new Error('not a registered configuration')) : Promise.resolve(); } }),
+    onDidChangeTextDocument: event(), onWillSaveTextDocument: (fn) => { calls.willSave = fn; return disposable; }, onDidOpenTextDocument: event(), onDidCloseTextDocument: event(), onDidChangeConfiguration: event(),
+    registerTextDocumentContentProvider: () => disposable,
+    openTextDocument: (uri) => { calls.opened.push(uri.fsPath); return Promise.resolve({ uri, getText: () => fs.readFileSync(uri.fsPath, 'utf8'), positionAt: (o) => ({ offset: o }), save: () => Promise.resolve(true) }); },
+    applyEdit: () => Promise.resolve(false),
+    fs: { delete: (uri) => { calls.opened.push('delete:' + uri.fsPath); return Promise.resolve(); } },
+  },
+  window: {
+    activeTextEditor: undefined, visibleTextEditors: [],
+    createTextEditorDecorationType: () => disposable, createStatusBarItem: item,
+    createTreeView: () => ({ dispose() {}, onDidChangeVisibility: event(), reveal() {} }),
+    registerWebviewViewProvider: (id, provider) => { calls.panelProvider = provider; return disposable; },
+    showInformationMessage: (m) => { calls.info.push(m); const a = infoAnswer; infoAnswer = undefined; return Promise.resolve(a); },
+    showWarningMessage: (m) => { calls.warn.push(m); return Promise.resolve(warnAnswer); },
+    showQuickPick: () => Promise.resolve(undefined), setStatusBarMessage: () => disposable,
+    onDidChangeTextEditorSelection: event(), onDidChangeVisibleTextEditors: event(), onDidChangeActiveTextEditor: event(),
+    tabGroups: { all: [], activeTabGroup: { viewColumn: 1, tabs: [] }, onDidChangeTabs: event(), close: () => Promise.resolve() },
+  },
+  comments: { createCommentController: () => ({ dispose() {}, createCommentThread: () => ({ dispose() {} }) }) },
+  languages: { registerCodeLensProvider: (sel, provider) => { calls.lenses = provider; return disposable; }, registerHoverProvider: () => disposable },
+  commands: {
+    registerCommand: (id, fn) => { calls.commands.set(id, fn); return disposable; },
+    executeCommand: (...a) => { calls.executed.push(a); return Promise.resolve(); }, getCommands: () => Promise.resolve([]),
+  },
+  extensions: { getExtension: () => undefined, onDidChange: (fn) => { calls.extensionsChanged = fn; return { dispose() {} }; } },
+};
+const resolve = Module._resolveFilename;
+Module._resolveFilename = function (request, ...rest) { return request === 'vscode' ? 'vscode' : resolve.call(this, request, ...rest); };
+require.cache.vscode = { id: 'vscode', filename: 'vscode', loaded: true, exports: vscode };
+
+const store = require('../lib/store');
+const ext = require('../extension');
+const context = { subscriptions: [], globalState: { get: () => undefined, update: () => Promise.resolve() } };
+
+test('activation writes nothing to agent settings or global VS Code settings', async () => {
+  ext.activate(context);
+  await new Promise((r) => setTimeout(r, 400));
+  assert.ok(!fs.existsSync(path.join(home, '.claude')), 'no ~/.claude');
+  assert.ok(!fs.existsSync(path.join(home, '.codex')), 'no ~/.codex');
+  assert.ok(!fs.existsSync(path.join(home, '.agent-change-review', 'hook')), 'no hook copy');
+  // Neither agent found: both are offered, rather than staying silently idle.
+  assert.ok(calls.info.some((m) => /set up review for Claude Code and Codex\?/.test(m)), 'setup offered instead');
+  assert.deepStrictEqual(calls.configUpdates, []);
+  assert.ok(calls.commands.has('agentReview.setUpHooks') && calls.commands.has('agentReview.removeHooks'));
+});
+
+test('an agent found later is offered alone, and set up in one click', { skip: process.platform === 'win32' }, async () => {
+  fs.mkdirSync(path.join(home, '.codex'));
+  calls.info.length = 0;
+  infoAnswer = 'Set Up';
+  await calls.extensionsChanged();
+  assert.match(calls.info[0], /set up review for Codex\? .*~\/\.codex\/hooks\.json, backed up first/);
+  const hooks = JSON.parse(fs.readFileSync(path.join(home, '.codex', 'hooks.json'), 'utf8')).hooks;
+  assert.ok(hooks.UserPromptSubmit && hooks.PreToolUse, 'set up without another dialog');
+  assert.match(calls.info[1], /set up for Codex\. To start recording, restart Codex/);
+  assert.ok(!fs.existsSync(path.join(home, '.claude')), 'Claude Code (not found) left alone');
+  require('../hook/codex/setup').uninstall();
+  fs.rmSync(path.join(home, '.codex'), { recursive: true, force: true });
+});
+
+test('Reject All only touches files inside the workspace', async () => {
+  const inside = path.join(workspace, 'a.txt');
+  const out = path.join(outside, 'b.txt');
+  for (const f of [inside, out]) {
+    fs.writeFileSync(f, 'old\n');
+    store.capture(f, 's');
+    fs.writeFileSync(f, 'new\n');
+  }
+  calls.commands.get('agentReview.refresh')();
+  warnAnswer = 'Undo All';
+  await calls.commands.get('agentReview.rejectAll')();
+  assert.ok(calls.opened.includes(inside), 'the workspace file was reverted (through the editor)');
+  assert.ok(!calls.opened.includes(out), 'the outside file was not');
+  assert.strictEqual(fs.readFileSync(out, 'utf8'), 'new\n');
+  // Even when another extension calls the command with an outside path directly.
+  await calls.commands.get('agentReview.rejectFile')({ fsPath: out });
+  assert.strictEqual(fs.readFileSync(out, 'utf8'), 'new\n');
+  assert.ok(calls.warn.some((m) => /outside this window's workspace/.test(m)));
+});
+
+test('a rewind to an unreviewed moment brings its diffs back; agent edits are never taken for one', async () => {
+  const w = path.join(workspace, 'r.js');
+  const note = () => store.rememberFile(w);
+  const quiet = () => { const r = store.read(w); store.write({ ...r, agentAt: 0 }); };
+  fs.writeFileSync(w, 'A\n'); store.capture(w, 's');
+  fs.writeFileSync(w, 'B\n'); note(); // prompt 1, not reviewed
+  store.capture(w, 's'); fs.writeFileSync(w, 'C\n'); note(); // prompt 2
+  store.resolve(w, 'C\n'); note(); quiet(); // user accepts everything
+  fs.writeFileSync(w, 'B\n'); // Claude Code rewinds to before prompt 2
+  calls.commands.get('agentReview.refresh')();
+  let r = store.read(w);
+  assert.deepStrictEqual({ base: r.text, resolved: !!r.resolved }, { base: 'A\n', resolved: false }, 'A -> B pending again');
+
+  // The same kind of change while an agent is editing the file is the agent's, not a rewind.
+  store.capture(w, 's'); // stamps agentAt
+  fs.writeFileSync(w, 'C\n');
+  calls.commands.get('agentReview.refresh')();
+  r = store.read(w);
+  assert.deepStrictEqual({ base: r.text, resolved: !!r.resolved }, { base: 'A\n', resolved: false }, 'unchanged');
+});
+
+test('the files panel: Cursor-style rows, safe names, and only messages about files under review', async () => {
+  const posted = [];
+  let onMessage;
+  const view = {
+    webview: { options: {}, html: '', onDidReceiveMessage: (fn) => { onMessage = fn; return disposable; }, postMessage: (m) => { posted.push(m); return Promise.resolve(true); } },
+    onDidChangeVisibility: event(), onDidDispose: event(), visible: true, badge: undefined,
+  };
+  calls.panelProvider.resolveWebviewView(view);
+  assert.match(view.webview.html, /Content-Security-Policy" content="default-src 'none'; style-src 'nonce-[^']+'; script-src 'nonce-[^']+';"/);
+  assert.ok(!/https?:/.test(view.webview.html.replace(/http-equiv/g, '')), 'no remote resources');
+  assert.strictEqual(view.webview.options.enableCommandUris, false);
+  // A file whose name is HTML: it travels as data (rendered with textContent), never as markup.
+  const evil = path.join(workspace, '<img src=x onerror=alert(1)>.js');
+  fs.writeFileSync(evil, 'a\n'); store.capture(evil, 's'); fs.writeFileSync(evil, 'a\nb\nc\n');
+  calls.commands.get('agentReview.refresh')();
+  await onMessage({ type: 'ready' });
+  const state = posted.pop();
+  const row = state.files.find((f) => f.path === evil);
+  assert.ok(row, 'listed');
+  assert.deepStrictEqual({ added: row.added, removed: row.removed, icon: row.icon.label }, { added: 2, removed: 0, icon: 'JS' });
+  assert.ok(!view.webview.html.includes('onerror'), 'names are not baked into the page');
+  // Messages naming a file outside the review list do nothing.
+  const victim = path.join(outside, 'victim.txt');
+  fs.writeFileSync(victim, 'keep me\n');
+  warnAnswer = 'Delete';
+  await onMessage({ type: 'undo', path: victim });
+  await onMessage({ type: 'open', path: '/etc/passwd' });
+  await onMessage({ type: 'nonsense' });
+  await onMessage(null);
+  assert.strictEqual(fs.readFileSync(victim, 'utf8'), 'keep me\n');
+  assert.ok(view.badge && view.badge.value >= 1, 'badge shows the file count');
+  // Ctrl+Z in the panel takes back the newest decision (here: none yet, so it must just do nothing).
+  await onMessage({ type: 'takeBack' });
+  await onMessage({ type: 'redoDecision' });
+  assert.match(view.webview.html, /type: 'takeBack'/);
+  // Clicking a row opens the review diff, even when VS Code refuses to write a diff-editor setting.
+  refuseSettings = true;
+  calls.executed.length = 0;
+  try { await onMessage({ type: 'open', path: evil }); } finally { refuseSettings = false; }
+  const diff = calls.executed.find((c) => c[0] === 'vscode.diff');
+  assert.ok(diff, 'the review diff opened');
+  assert.strictEqual(diff[2].fsPath, evil);
+  // Opened normally: one column, one column of line numbers, no wide strip by the scrollbar, links on.
+  calls.configUpdates.length = 0;
+  await onMessage({ type: 'open', path: evil });
+  const written = Object.fromEntries(calls.configUpdates.filter((u) => u.length === 3 && typeof u[0] === 'string' && !u[0].includes('.')).map((u) => [u[0], u[1]]));
+  assert.deepStrictEqual(written, { renderSideBySide: false, codeLens: true, hideOriginalLineNumbers: true, renderOverviewRuler: false, renderGutterMenu: false, lineDecorationsWidth: 26 });
+  // VS Code reads those last two but does not list them, so the extension registers them (or writing fails).
+  const props = require('../package.json').contributes.configuration.properties;
+  assert.ok(props['diffEditor.hideOriginalLineNumbers'] && props['diffEditor.renderOverviewRuler'] && props['diffEditor.lineDecorationsWidth']);
+  assert.strictEqual(props['diffEditor.hideOriginalLineNumbers'].default, false, 'VS Code\'s own default; only forceInlineDiff turns it on');
+  assert.strictEqual(props['diffEditor.renderOverviewRuler'].default, true);
+});
+
+test('like Cursor: Undo / Keep under each change, the file buttons in the title bar, the counts in the status bar', async () => {
+  const a = path.join(workspace, 'bar-a.js');
+  const b = path.join(workspace, 'bar-b.js');
+  for (const f of [a, b]) { fs.writeFileSync(f, '1\n2\n3\n4\n5\n6\n'); store.capture(f, 's'); fs.writeFileSync(f, 'one\n2\n3\n4\n5\nsix\n'); }
+  calls.commands.get('agentReview.refresh')();
+  const text = fs.readFileSync(b, 'utf8').split('\n');
+  const doc = { uri: Uri.file(b), lineCount: text.length, lineAt: (i) => ({ range: { end: { character: text[i].length } } }), getText: () => text.join('\n'), isDirty: false, version: 1 };
+  const lenses = calls.lenses.provideCodeLenses(doc);
+  // No row at the top of the file: only "Undo Ctrl+N · Keep Ctrl+Y" on the line after each change.
+  assert.deepStrictEqual(lenses.map((l) => [l.range.start.line, l.command.title]),
+    [[1, '$(discard) Undo Ctrl+N'], [1, '$(check) Keep Ctrl+Y'], [6, '$(discard) Undo Ctrl+N'], [6, '$(check) Keep Ctrl+Y']]);
+  // Title bar: ‹ › Undo File Keep File (and Review in the plain editor). VS Code shows 7 extension buttons
+  // at most and Claude Code adds 2, so ours must stay at 5 or Keep File drops into the … menu.
+  const menu = require('../package.json').contributes.menus['editor/title'].filter((m) => /agentReview\.(hasHunks|canGoFile)/.test(m.when));
+  assert.deepStrictEqual(menu.map((m) => m.command.split('.')[1]), ['previousFile', 'nextFile', 'undoFileButton', 'keepFileButton', 'compare']);
+  // Status bar: where you are.
+  vscode.window.activeTextEditor = { document: doc, selection: { active: { line: 5 } }, viewColumn: 1 };
+  try {
+    calls.commands.get('agentReview.refresh')();
+    const pos = statusItems.find((it) => it.shown && /^Change /.test(it.text));
+    assert.ok(pos, statusItems.map((it) => it.text).join(' | '));
+    assert.match(pos.text, /^Change 2 of 2 · File \d+ of \d+$/);
+  } finally {
+    vscode.window.activeTextEditor = undefined;
+  }
+});
+
+test('Ctrl+Z takes back a Keep File and Ctrl+Shift+Z redoes it', async () => {
+  const f = path.join(workspace, 'redo.js');
+  fs.writeFileSync(f, 'a\n'); store.capture(f, 's'); fs.writeFileSync(f, 'b\n');
+  calls.commands.get('agentReview.refresh')();
+  const doc = { uri: Uri.file(f), getText: () => fs.readFileSync(f, 'utf8'), isDirty: false, version: 1, languageId: 'javascript', lineCount: 2 };
+  vscode.window.activeTextEditor = { document: doc, selection: { active: { line: 0 } } };
+  try {
+    await calls.commands.get('agentReview.acceptFile')({ fsPath: f });
+    assert.strictEqual(store.read(f).resolved, true, 'kept');
+    await calls.commands.get('agentReview.editorUndo')(); // Ctrl+Z
+    assert.strictEqual(store.read(f).resolved, false, 'taken back: pending again');
+    assert.strictEqual(store.read(f).text, 'a\n');
+    await calls.commands.get('agentReview.editorRedo')(); // Ctrl+Shift+Z
+    assert.strictEqual(store.read(f).resolved, true, 'redone: kept again');
+    assert.strictEqual(fs.readFileSync(f, 'utf8'), 'b\n', 'the file itself never changed');
+  } finally {
+    vscode.window.activeTextEditor = undefined;
+  }
+});
+
+test('display names follow Cursor: name alone, or folder/…/name when ambiguous', () => {
+  const { displayNames } = require('../lib/filesView');
+  assert.deepStrictEqual(displayNames(['a/x/roadmap.md', 'src/app.ts', 'b/y/roadmap.md', 'p/q/unit/CMakeLists.txt', 'p/q/protocol/CMakeLists.txt']),
+    ['a/…/roadmap.md', 'app.ts', 'b/…/roadmap.md', '…/unit/CMakeLists.txt', '…/protocol/CMakeLists.txt']);
+});
+
+test.after(() => {
+  ext.deactivate();
+  for (const d of context.subscriptions) try { d.dispose(); } catch { /* stub */ }
+  setTimeout(() => process.exit(0), 50).unref();
+});
+
+test('Cursor colours go under the current theme, never over the user\'s own, and come out cleanly', () => {
+  const add = (cur, theme = 'Dark Modern', light = false) => ext._withCursorColors(cur, theme, light, true);
+  const user = { 'editor.background': '#111111', '[Dark Modern]': { 'diffEditor.removedLineBackground': '#ff000080' }, '[Monokai]': { 'editorCodeLens.foreground': '#ffffff' } };
+  const on = add(user);
+  const block = on['[Dark Modern]'];
+  assert.strictEqual(block['diffEditor.removedLineBackground'], '#ff000080', 'the user\'s colour wins');
+  assert.strictEqual(block['diffEditor.insertedLineBackground'], '#3fb9503d');
+  assert.strictEqual(block['editorCodeLens.foreground'], '#d4d4d4');
+  assert.strictEqual(on['editor.background'], '#111111');
+  assert.deepStrictEqual(on['[Monokai]'], user['[Monokai]'], 'other themes untouched');
+  assert.strictEqual(add(on), null, 'applying twice changes nothing');
+  assert.strictEqual(add({ 'diffEditor.insertedLineBackground': '#123456' })['[Dark Modern]']['diffEditor.insertedLineBackground'], undefined, 'a global colour of the user\'s wins too');
+  assert.strictEqual(add({}, 'Light Modern', true)['[Light Modern]']['editorCodeLens.foreground'], '#3b3b3b');
+  assert.strictEqual(ext._withCursorColors({}, undefined, false, true), null, 'no theme name, no write');
+  const off = ext._withCursorColors(on, 'Dark Modern', false, false);
+  assert.deepStrictEqual(off, user, 'turning it off gives back exactly what the user had');
+  assert.strictEqual(ext._withCursorColors(user, 'Dark Modern', false, false), null);
+  assert.deepStrictEqual(ext._withCursorColors(add({}), 'Dark Modern', false, false), {}, 'an empty theme block is removed');
+});
+
+test('a file with changes opened as a plain editor (Explorer, Quick Open) becomes its review at once', async () => {
+  const f = path.join(workspace, 'explorer.js');
+  fs.writeFileSync(f, 'a\n'); store.capture(f, 's'); fs.writeFileSync(f, 'b\n');
+  calls.opened.length = 0;
+  calls.commands.get('agentReview.refresh')();
+  await new Promise((r) => setImmediate(r));
+  assert.ok(calls.opened.includes(f), 'preloaded as soon as it has changes');
+  const input = new vscode.TabInputText(); input.uri = Uri.file(f);
+  const tab = { input, isActive: true };
+  const groups = vscode.window.tabGroups.all;
+  vscode.window.tabGroups.all = [{ viewColumn: 1, isActive: true, tabs: [tab], activeTab: tab }];
+  calls.executed.length = 0;
+  try {
+    calls.commands.get('agentReview.refresh')(); // schedules a sync, normally 200ms out
+    await new Promise((r) => setTimeout(r, 40));
+    const diff = calls.executed.find((c) => c[0] === 'vscode.diff');
+    assert.ok(diff, 'swapped within 40ms');
+    assert.strictEqual(diff[2].fsPath, f);
+  } finally {
+    vscode.window.tabGroups.all = groups;
+  }
+});
+
+test('the Agent Changes list can sit under Claude Code\'s chat; every open copy stays up to date', async () => {
+  const { views } = require('../package.json').contributes;
+  const beside = views['claude-sidebar-secondary'][0];
+  const bottom = views.agentReviewPanel[0];
+  assert.strictEqual(beside.id, 'agentReview.changesBesideClaude');
+  // Exactly one of the two shows: the conditions are each other's negation.
+  // Under the chat only when Claude Code's chat is in the side bar; while it is an editor tab nothing shows
+  // that container, so the list stays in the bottom panel.
+  assert.strictEqual(beside.when, "config.agentReview.panelLocation == 'besideClaude' && config.claudeCode.preferredLocation == 'sidebar' && agentReview.hasClaudeCode && !claude-code:doesNotSupportSecondarySidebar");
+  assert.strictEqual(bottom.when, "config.agentReview.panelLocation != 'besideClaude' || config.claudeCode.preferredLocation != 'sidebar' || !agentReview.hasClaudeCode || claude-code:doesNotSupportSecondarySidebar");
+  const mk = (viewType) => {
+    const posted = [];
+    return { posted, view: { viewType, webview: { options: {}, html: '', onDidReceiveMessage: () => disposable, postMessage: (m) => { posted.push(m); return Promise.resolve(true); } }, onDidChangeVisibility: event(), onDidDispose: event(), visible: true, badge: undefined } };
+  };
+  const a = mk('agentReview.changesBesideClaude'), b = mk('agentReview.changes');
+  calls.panelProvider.resolveWebviewView(a.view);
+  calls.panelProvider.resolveWebviewView(b.view);
+  calls.panelProvider.post();
+  assert.ok(a.posted.some((m) => m.type === 'state') && b.posted.some((m) => m.type === 'state'), 'both copies get the list');
+  assert.deepStrictEqual(a.view.badge, b.view.badge);
+  // The file count is the title, like Cursor's "2 Files"; in the bottom panel it goes beside "Agent Changes".
+  calls.commands.get('agentReview.refresh')();
+  const n = a.view.badge.value;
+  const count = `${n} File${n === 1 ? '' : 's'}`;
+  assert.strictEqual(a.view.title, count);
+  assert.deepStrictEqual([b.view.title, b.view.description], ['Agent Changes', count]);
+  assert.ok(!/id="toggle"|collapsed/.test(a.view.webview.html), 'no fold toggle inside the list');
+});
+
+test('a rewind takes back the Keeps made since, also on files it did not touch; a save of yours does not', async () => {
+  const tick = () => new Promise((r) => setTimeout(r, 5));
+  const a = path.join(workspace, 'rw-a.js'); // Claude edits it in prompt 1 and prompt 2
+  const b = path.join(workspace, 'rw-b.js'); // Claude edits it in prompt 1 only
+  const note = (p) => store.rememberFile(p);
+  const quiet = (p) => { const r = store.read(p); store.write({ ...r, agentAt: 0 }); };
+  const st = (p) => { const r = store.read(p); return { base: r.text, resolved: !!r.resolved }; };
+  for (const [p, t] of [[a, 'A0\n'], [b, 'B0\n']]) fs.writeFileSync(p, t);
+  // Prompt 1: both files.
+  store.capture(a, 's'); store.capture(b, 's'); await tick();
+  fs.writeFileSync(a, 'A1\n'); note(a); fs.writeFileSync(b, 'B1\n'); note(b); await tick();
+  // Prompt 2: a only.
+  store.capture(a, 's'); await tick();
+  fs.writeFileSync(a, 'A2\n'); note(a); await tick();
+  // Keep All, after both prompts.
+  store.resolve(a, 'A2\n'); note(a); store.resolve(b, 'B1\n'); note(b); quiet(a); quiet(b); await tick();
+  assert.deepStrictEqual([st(a).resolved, st(b).resolved], [true, true]);
+  // Claude Code rewinds one prompt: a goes back to A1; b's content is not touched.
+  ext._forgetRewind(); // the earlier tests' rewinds were moments ago
+  fs.writeFileSync(a, 'A1\n');
+  calls.commands.get('agentReview.refresh')();
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepStrictEqual(st(a), { base: 'A0\n', resolved: false }, 'a: A0 -> A1 pending again');
+  assert.deepStrictEqual(st(b), { base: 'B0\n', resolved: false }, 'b: kept after the rewind point, so pending again');
+
+  // Keep both again; then the user undoes their own typing in a and saves it back to an earlier content.
+  store.resolve(a, 'A1\n'); note(a); store.resolve(b, 'B1\n'); note(b); quiet(a); quiet(b); await tick();
+  fs.writeFileSync(a, 'A2\n'); note(a); await tick(); // user's own edit
+  calls.willSave({ document: { uri: Uri.file(a) } });
+  fs.writeFileSync(a, 'A1\n'); // saved back
+  calls.commands.get('agentReview.refresh')();
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepStrictEqual(st(b), { base: 'B1\n', resolved: true }, 'b keeps its decision: a save is not a rewind');
+});
+
+test('Keep / Undo are noted for the session that made the change; a decision taken back is not', async () => {
+  const decisions = require('../lib/decisions');
+  const f = path.join(workspace, 'told.js');
+  fs.writeFileSync(f, 'a\nb\n'); store.capture(f, 'sess-1'); fs.writeFileSync(f, 'a\nB\n');
+  store.capture(f, 'sess-2'); // a second session edits the same pending file
+  calls.commands.get('agentReview.refresh')();
+  // An Undo edits the file through the editor: let the stub's edit really write it (Range(start, end) of offsets).
+  const [Edit, apply] = [vscode.WorkspaceEdit, vscode.workspace.applyEdit];
+  let edit;
+  vscode.WorkspaceEdit = class { replace(uri, range, text) { edit = { uri, from: range.start.line.offset, to: range.start.character.offset, text }; } };
+  vscode.workspace.applyEdit = async () => { const t = fs.readFileSync(edit.uri.fsPath, 'utf8'); fs.writeFileSync(edit.uri.fsPath, t.slice(0, edit.from) + edit.text + t.slice(edit.to)); return true; };
+  await calls.commands.get('agentReview.rejectFile')({ fsPath: f });
+  assert.strictEqual(fs.readFileSync(f, 'utf8'), 'a\nb\n');
+  const [undid] = decisions.pending('sess-1').filter((e) => e.path === f);
+  assert.deepStrictEqual({ action: undid.action, hunks: undid.hunks }, { action: 'undid', hunks: [{ line: 2, theirs: ['B'], now: ['b'] }] });
+  assert.ok(decisions.pending('sess-2').some((e) => e.id === undid.id), 'both sessions that edited it are told');
+  assert.ok(!decisions.pending('sess-3').length, 'nobody else');
+  // Ctrl+Z takes the Undo back before anyone was told: nothing to tell any more.
+  const doc = { uri: Uri.file(f), getText: () => fs.readFileSync(f, 'utf8'), isDirty: false, version: 1, languageId: 'javascript', lineCount: 3 };
+  vscode.window.activeTextEditor = { document: doc, selection: { active: { line: 0 } } };
+  try {
+    await calls.commands.get('agentReview.editorUndo')();
+    assert.strictEqual(fs.readFileSync(f, 'utf8'), 'a\nB\n');
+    assert.ok(!decisions.pending('sess-1').some((e) => e.path === f), 'taken back: forgotten');
+    await calls.commands.get('agentReview.acceptFile')({ fsPath: f });
+    const kept = decisions.pending('sess-1').filter((e) => e.path === f);
+    assert.deepStrictEqual(kept.map((e) => [e.action, e.hunks]), [['kept', [{ line: 2 }]]]);
+    assert.match(decisions.text(kept, workspace), /- told\.js: kept your change \(line 2\)\./);
+  } finally {
+    vscode.window.activeTextEditor = undefined;
+    vscode.WorkspaceEdit = Edit; vscode.workspace.applyEdit = apply;
+  }
+});

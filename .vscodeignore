@@ -1,0 +1,10 @@
+# Only what the extension needs at run time (the same files scripts/package.js includes).
+**
+!package.json
+!extension.js
+!readme.md
+!changelog.md
+!LICENSE.txt
+!lib/**
+!hook/**
+!media/**

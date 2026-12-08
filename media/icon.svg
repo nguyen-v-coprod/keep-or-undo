@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
+  <title id="title">Change-by-Change Review — Diff Card</title>
+  <desc id="desc">A slate review card with a muted removed line, blue added line and teal approval badge.</desc>
+  <rect x="1" y="1" width="126" height="126" rx="27" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="2"/>
+  <rect x="22" y="30" width="70" height="18" rx="9" fill="#475569"/>
+  <rect x="30" y="37.5" width="10" height="3" rx="1.5" fill="#FFFFFF"/>
+  <rect x="46" y="37.5" width="36" height="3" rx="1.5" fill="#FFFFFF" fill-opacity="0.6"/>
+  <rect x="22" y="56" width="84" height="18" rx="9" fill="#2563EB"/>
+  <rect x="30" y="63.5" width="10" height="3" rx="1.5" fill="#FFFFFF"/>
+  <rect x="33.5" y="60" width="3" height="10" rx="1.5" fill="#FFFFFF"/>
+  <rect x="46" y="63.5" width="50" height="3" rx="1.5" fill="#FFFFFF" fill-opacity="0.6"/>
+  <rect x="22" y="82" width="40" height="18" rx="9" fill="#CBD5E1"/>
+  <circle cx="94" cy="94" r="22" fill="#0F766E" stroke="#F1F5F9" stroke-width="6"/>
+  <path d="M84 94.5l7 7 13.5-14.5" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

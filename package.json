@@ -1,0 +1,535 @@
+{
+  "name": "agent-change-review",
+  "displayName": "Agent Change Review",
+  "description": "Review Claude Code and Codex edits Cursor-style: Keep or Undo each change, a file or everything, inline in VS Code. One-click setup, private local storage, and the agent hears what you undid.",
+  "version": "0.3.0",
+  "icon": "media/icon.png",
+  "publisher": "nguyen-v",
+  "author": "Smith Pateliya (original); coprod (hardened fork)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nguyen-v-coprod/agent-change-review.git"
+  },
+  "bugs": {
+    "url": "https://github.com/nguyen-v-coprod/agent-change-review/issues"
+  },
+  "homepage": "https://github.com/nguyen-v-coprod/agent-change-review#readme",
+  "galleryBanner": {
+    "color": "#1e1e1e",
+    "theme": "dark"
+  },
+  "engines": {
+    "vscode": "^1.94.0"
+  },
+  "categories": [
+    "AI",
+    "Other"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "agentReview.acceptChange",
+        "title": "Keep this change",
+        "category": "Agent Change Review",
+        "icon": "$(check)"
+      },
+      {
+        "command": "agentReview.rejectChange",
+        "title": "Undo this change",
+        "category": "Agent Change Review",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "agentReview.acceptFile",
+        "title": "Keep all changes in this file",
+        "category": "Agent Change Review",
+        "icon": "$(check-all)"
+      },
+      {
+        "command": "agentReview.rejectFile",
+        "title": "Undo all changes in this file",
+        "category": "Agent Change Review",
+        "icon": "$(close-all)"
+      },
+      {
+        "command": "agentReview.acceptAll",
+        "title": "Keep all changes in all files",
+        "category": "Agent Change Review"
+      },
+      {
+        "command": "agentReview.rejectAll",
+        "title": "Undo all changes in all files",
+        "category": "Agent Change Review"
+      },
+      {
+        "command": "agentReview.compare",
+        "title": "Review in inline diff (old red, new green)",
+        "category": "Agent Change Review",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "agentReview.showChangedFiles",
+        "title": "Show files awaiting review",
+        "category": "Agent Change Review"
+      },
+      {
+        "command": "agentReview.nextChange",
+        "title": "Next change",
+        "category": "Agent Change Review",
+        "icon": "$(chevron-down)"
+      },
+      {
+        "command": "agentReview.previousChange",
+        "title": "Previous change",
+        "category": "Agent Change Review",
+        "icon": "$(chevron-up)"
+      },
+      {
+        "command": "agentReview.undo",
+        "title": "Revert last Keep / Undo decision",
+        "category": "Agent Change Review",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "agentReview.redo",
+        "title": "Redo last Keep / Undo decision",
+        "category": "Agent Change Review",
+        "icon": "$(redo)"
+      },
+      {
+        "command": "agentReview.editorUndo",
+        "title": "Undo (your typing and Keep / Undo decisions; pending edits stay)",
+        "category": "Agent Change Review"
+      },
+      {
+        "command": "agentReview.editorRedo",
+        "title": "Redo (your typing and Keep / Undo decisions)",
+        "category": "Agent Change Review"
+      },
+      {
+        "command": "agentReview.openPlain",
+        "title": "Open as plain editor",
+        "category": "Agent Change Review",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "agentReview.snapshotFile",
+        "title": "Snapshot this file (review my own edits from now on)",
+        "category": "Agent Change Review"
+      },
+      {
+        "command": "agentReview.refresh",
+        "title": "Refresh",
+        "category": "Agent Change Review"
+      },
+      {
+        "command": "agentReview.setUpHooks",
+        "title": "Set Up Agent Hooks…",
+        "category": "Agent Change Review"
+      },
+      {
+        "command": "agentReview.removeHooks",
+        "title": "Remove Agent Hooks",
+        "category": "Agent Change Review"
+      },
+      {
+        "command": "agentReview.reviewNext",
+        "title": "Review next file with changes",
+        "category": "Agent Change Review"
+      },
+      {
+        "command": "agentReview.nextFile",
+        "title": "Next file with changes",
+        "category": "Agent Change Review",
+        "icon": "$(chevron-right)"
+      },
+      {
+        "command": "agentReview.previousFile",
+        "title": "Previous file with changes",
+        "category": "Agent Change Review",
+        "icon": "$(chevron-left)"
+      },
+      {
+        "command": "agentReview.undoFileButton",
+        "title": "Undo File",
+        "category": "Agent Change Review"
+      },
+      {
+        "command": "agentReview.keepFileButton",
+        "title": "Keep File",
+        "category": "Agent Change Review"
+      }
+    ],
+    "viewsContainers": {
+      "panel": [
+        {
+          "id": "agentReviewPanel",
+          "title": "Agent Changes",
+          "icon": "media/changes.svg"
+        }
+      ]
+    },
+    "views": {
+      "agentReviewPanel": [
+        {
+          "type": "webview",
+          "id": "agentReview.changes",
+          "name": "Agent Changes",
+          "icon": "media/changes.svg",
+          "when": "config.agentReview.panelLocation != 'besideClaude' || config.claudeCode.preferredLocation != 'sidebar' || !agentReview.hasClaudeCode || claude-code:doesNotSupportSecondarySidebar"
+        }
+      ],
+      "claude-sidebar-secondary": [
+        {
+          "type": "webview",
+          "id": "agentReview.changesBesideClaude",
+          "name": "Agent Changes",
+          "icon": "media/changes.svg",
+          "when": "config.agentReview.panelLocation == 'besideClaude' && config.claudeCode.preferredLocation == 'sidebar' && agentReview.hasClaudeCode && !claude-code:doesNotSupportSecondarySidebar"
+        }
+      ]
+    },
+    "menus": {
+      "comments/commentThread/title": [
+        {
+          "command": "agentReview.acceptChange",
+          "when": "commentController == agent-change-review",
+          "group": "inline@1"
+        },
+        {
+          "command": "agentReview.rejectChange",
+          "when": "commentController == agent-change-review",
+          "group": "inline@2"
+        },
+        {
+          "command": "agentReview.compare",
+          "when": "commentController == agent-change-review",
+          "group": "inline@3"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "agentReview.previousFile",
+          "when": "agentReview.canGoFile",
+          "group": "navigation@1"
+        },
+        {
+          "command": "agentReview.nextFile",
+          "when": "agentReview.canGoFile",
+          "group": "navigation@2"
+        },
+        {
+          "command": "agentReview.undoFileButton",
+          "when": "agentReview.hasHunks",
+          "group": "navigation@5"
+        },
+        {
+          "command": "agentReview.keepFileButton",
+          "when": "agentReview.hasHunks",
+          "group": "navigation@6"
+        },
+        {
+          "command": "agentReview.compare",
+          "when": "agentReview.hasHunks && !isInDiffEditor",
+          "group": "navigation@7"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "agentReview.acceptChange",
+          "when": "agentReview.hasHunks",
+          "group": "agentReview@1"
+        },
+        {
+          "command": "agentReview.rejectChange",
+          "when": "agentReview.hasHunks",
+          "group": "agentReview@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "agentReview.undoFileButton",
+          "when": "false"
+        },
+        {
+          "command": "agentReview.keepFileButton",
+          "when": "false"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "agentReview.acceptChange",
+        "mac": "ctrl+cmd+y",
+        "win": "alt+y",
+        "key": "alt+y",
+        "when": "editorTextFocus && agentReview.hasHunks && config.agentReview.keymap != 'single'"
+      },
+      {
+        "command": "agentReview.rejectChange",
+        "mac": "ctrl+cmd+n",
+        "win": "alt+n",
+        "key": "alt+n",
+        "when": "editorTextFocus && agentReview.hasHunks && config.agentReview.keymap != 'single'"
+      },
+      {
+        "command": "agentReview.acceptFile",
+        "mac": "cmd+k cmd+enter",
+        "win": "alt+enter",
+        "key": "alt+enter",
+        "when": "editorTextFocus && agentReview.hasHunks && isMac || editorTextFocus && agentReview.hasHunks && !findWidgetVisible && !jupyter.hascodecells"
+      },
+      {
+        "command": "agentReview.rejectFile",
+        "mac": "cmd+k cmd+backspace",
+        "win": "alt+backspace",
+        "key": "alt+backspace",
+        "when": "editorTextFocus && agentReview.hasHunks && isMac || editorTextFocus && agentReview.hasHunks && !commentWidgetVisible"
+      },
+      {
+        "command": "agentReview.nextChange",
+        "mac": "ctrl+alt+down",
+        "win": "ctrl+k alt+down",
+        "key": "ctrl+k alt+down",
+        "when": "editorTextFocus && agentReview.hasHunks"
+      },
+      {
+        "command": "agentReview.previousChange",
+        "mac": "ctrl+alt+up",
+        "win": "ctrl+k alt+up",
+        "key": "ctrl+k alt+up",
+        "when": "editorTextFocus && agentReview.hasHunks"
+      },
+      {
+        "command": "agentReview.editorUndo",
+        "mac": "cmd+z",
+        "win": "ctrl+z",
+        "key": "ctrl+z",
+        "when": "editorTextFocus && !editorReadonly && agentReview.tracked"
+      },
+      {
+        "command": "agentReview.editorRedo",
+        "mac": "cmd+shift+z",
+        "win": "ctrl+y",
+        "key": "ctrl+shift+z",
+        "when": "editorTextFocus && !editorReadonly && agentReview.tracked"
+      },
+      {
+        "command": "agentReview.editorRedo",
+        "win": "ctrl+shift+z",
+        "key": "ctrl+y",
+        "when": "editorTextFocus && !editorReadonly && agentReview.tracked && !isMac"
+      },
+      {
+        "command": "agentReview.undo",
+        "mac": "ctrl+cmd+z",
+        "win": "ctrl+k ctrl+z",
+        "key": "ctrl+k ctrl+z",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "agentReview.redo",
+        "mac": "ctrl+cmd+shift+z",
+        "win": "ctrl+k ctrl+shift+z",
+        "key": "ctrl+k ctrl+shift+z",
+        "when": "editorTextFocus"
+      },
+      {
+        "command": "agentReview.acceptChange",
+        "mac": "cmd+y",
+        "key": "alt+y",
+        "when": "editorTextFocus && agentReview.cursorInChange && config.agentReview.keymap == 'single'"
+      },
+      {
+        "command": "agentReview.rejectChange",
+        "mac": "cmd+n",
+        "key": "alt+n",
+        "when": "editorTextFocus && agentReview.cursorInChange && config.agentReview.keymap == 'single'"
+      },
+      {
+        "command": "agentReview.acceptFile",
+        "mac": "cmd+enter",
+        "key": "alt+enter",
+        "when": "editorTextFocus && isInDiffEditor && agentReview.hasHunks && config.agentReview.keymap == 'single' && isMac"
+      },
+      {
+        "command": "agentReview.rejectFile",
+        "mac": "cmd+backspace",
+        "key": "alt+backspace",
+        "when": "editorTextFocus && isInDiffEditor && agentReview.hasHunks && config.agentReview.keymap == 'single' && isMac"
+      },
+      {
+        "command": "agentReview.acceptChange",
+        "key": "ctrl+y",
+        "mac": "cmd+y",
+        "when": "editorTextFocus && agentReview.cursorInChange && config.agentReview.keymap == 'cursor'"
+      },
+      {
+        "command": "agentReview.rejectChange",
+        "key": "ctrl+n",
+        "mac": "cmd+n",
+        "when": "editorTextFocus && agentReview.cursorInChange && config.agentReview.keymap == 'cursor'"
+      },
+      {
+        "command": "agentReview.nextChange",
+        "key": "f7",
+        "when": "editorTextFocus && agentReview.hasHunks"
+      },
+      {
+        "command": "agentReview.previousChange",
+        "key": "shift+f7",
+        "when": "editorTextFocus && agentReview.hasHunks"
+      },
+      {
+        "command": "agentReview.acceptFile",
+        "key": "ctrl+enter",
+        "mac": "cmd+enter",
+        "when": "editorTextFocus && agentReview.hasHunks && config.agentReview.keymap == 'cursor'"
+      }
+    ],
+    "configuration": {
+      "title": "Agent Change Review",
+      "properties": {
+        "agentReview.inlineBar": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "always",
+            "never"
+          ],
+          "default": "auto",
+          "enumDescriptions": [
+            "Only in the plain editor (the review diff has Accept / Reject links above each change).",
+            "Under every change, in both views (closed to a gutter icon unless expandBar is on).",
+            "Never."
+          ],
+          "description": "The bar under each change, with Accept / Reject and the old lines. It starts closed as an icon in the left gutter; click the icon to open it."
+        },
+        "agentReview.expandBar": {
+          "type": "boolean",
+          "default": false,
+          "description": "Open each change’s bar straight away (off: closed to an icon in the left gutter until you click it)."
+        },
+        "agentReview.codeLens": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show Undo / Keep links under each change."
+        },
+        "agentReview.openAs": {
+          "type": "string",
+          "enum": [
+            "inlineDiff",
+            "highlights"
+          ],
+          "default": "inlineDiff",
+          "enumDescriptions": [
+            "Show a file an agent changed as an inline diff: old lines red above, new lines green below, Accept / Reject under each change.",
+            "Keep the normal editor: new lines highlighted green, a red marker where old lines were (hover to see them)."
+          ],
+          "description": "How files with pending agent changes are shown."
+        },
+        "agentReview.forceInlineDiff": {
+          "type": "boolean",
+          "default": true,
+          "description": "When a review opens, set VS Code's diff editor to inline (one column) with one column of line numbers, no revert arrows in the gutter and no wide strip by the scrollbar, the code lined up with the plain editor, and turn on its CodeLens so the Undo / Keep links show, like Cursor. These are VS Code settings for every diff editor (diffEditor.renderSideBySide, diffEditor.codeLens, diffEditor.hideOriginalLineNumbers, diffEditor.renderOverviewRuler, diffEditor.renderGutterMenu, diffEditor.lineDecorationsWidth), so git diffs change too."
+        },
+        "agentReview.cursorColors": {
+          "type": "boolean",
+          "default": true,
+          "description": "Use Cursor's diff colours: one flat green for new lines and one flat red for old ones, and brighter Undo / Keep links. VS Code only takes these from workbench.colorCustomizations, so they are added there for your current theme, never over a colour you set yourself. They apply to every diff editor and every CodeLens. Turn off to remove them again."
+        },
+        "agentReview.panelLocation": {
+          "type": "string",
+          "enum": [
+            "besideClaude",
+            "bottomPanel"
+          ],
+          "default": "besideClaude",
+          "enumDescriptions": [
+            "Under Claude Code's chat in the side bar, like Cursor, when Claude Code opens in the side bar (run \"Claude Code: Open in Side Bar\"); in the bottom panel while it opens as an editor tab.",
+            "In the bottom panel, next to Terminal and Problems."
+          ],
+          "description": "Where the Agent Changes list (files to review, Undo All / Keep All / Review) is shown."
+        },
+        "agentReview.tellAgent": {
+          "type": "boolean",
+          "default": true,
+          "description": "Tell Claude Code or Codex, when you send your next message, which of its changes you kept or undid (with the lines it wrote that you undid), so it doesn't make a rejected change again. Sent by the agent's hook (UserPromptSubmit) to the session that made the change; a decision you take back before then is not sent. Turn off to keep your review decisions to yourself."
+        },
+        "agentReview.autoAdvance": {
+          "type": "boolean",
+          "default": true,
+          "description": "After Accept or Reject, move the cursor to the next change."
+        },
+        "agentReview.keymap": {
+          "type": "string",
+          "enum": [
+            "cursor",
+            "chords",
+            "single"
+          ],
+          "default": "cursor",
+          "enumDescriptions": [
+            "Like Cursor: Ctrl+Y keep / Ctrl+N undo (⌘Y / ⌘N on Mac) while the cursor is in a change, Ctrl+Enter (⌘Enter) keeps the file; they replace Redo, New File and Insert Line Below only in files under review. Alt+Backspace undoes the file; the chords below work too.",
+            "Mac: ⌃⌘Y accept · ⌃⌘N reject · ⌘K ⌘⏎ accept file · ⌘K ⌘⌫ reject file · ⌃⌥↓/↑ next/previous · ⌃⌘Z / ⌃⌘⇧Z undo/redo. Windows/Linux: Alt+Y accept · Alt+N reject · Alt+Enter accept file · Alt+Backspace reject file · Ctrl+K Alt+↓/↑ next/previous · Ctrl+K Ctrl+Z / Ctrl+K Ctrl+Shift+Z undo/redo. None of them is a VS Code default.",
+            "Mac only: ⌘Y accept / ⌘N reject while the cursor is in a change (as VS Code's own AI edit review), ⌘⏎ / ⌘⌫ accept / reject the file in a review. Inside a change or review they replace New File, Insert Line Below and Delete To Line Start."
+          ],
+          "description": "Keyboard shortcuts for Keep / Undo."
+        },
+        "agentReview.manageHook": {
+          "type": "boolean",
+          "default": false,
+          "description": "Keep the Claude Code capture hook installed and up to date in ~/.claude/settings.json (or CLAUDE_CONFIG_DIR) without asking. Off (default): use \"Set Up Agent Hooks…\", which shows every change before making it; a hook copy that differs from this version is reported, not replaced."
+        },
+        "agentReview.manageCodexHook": {
+          "type": "boolean",
+          "default": false,
+          "description": "Keep the Codex capture hook installed and up to date in CODEX_HOME/hooks.json without asking. Codex still asks you to trust new or changed hooks. Off (default): use \"Set Up Agent Hooks…\"."
+        },
+        "diffEditor.hideOriginalLineNumbers": {
+          "type": "boolean",
+          "default": false,
+          "description": "Inline diff: show one column of line numbers (the new file's) instead of old and new side by side. VS Code's diff editor reads this option but does not list it; Agent Change Review registers it and turns it on with forceInlineDiff."
+        },
+        "diffEditor.renderOverviewRuler": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the wide change strip next to the diff editor's scrollbar. VS Code's diff editor reads this option but does not list it; Agent Change Review registers it and turns it off with forceInlineDiff."
+        },
+        "diffEditor.lineDecorationsWidth": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "default": 10,
+          "description": "Width of the column between the line numbers and the code in diff editors (pixels, or a string like \"1.5ch\"). VS Code's diff editor reads this option but does not list it; Agent Change Review registers it and, with forceInlineDiff, sets it so the review lines up with the plain editor (whose fold arrows take 16px more)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node test/run.js",
+    "package": "node scripts/package.js",
+    "vscode:uninstall": "node ./hook/uninstall-all.js"
+  },
+  "keywords": [
+    "claude code",
+    "claude",
+    "codex",
+    "agent",
+    "ai",
+    "diff",
+    "review",
+    "keep",
+    "undo",
+    "inline diff"
+  ],
+  "extensionKind": [
+    "workspace"
+  ]
+}
