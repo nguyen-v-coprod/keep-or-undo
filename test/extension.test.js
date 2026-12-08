@@ -361,7 +361,7 @@ test('a file with changes opened as a plain editor (Explorer, Quick Open) become
   }
 });
 
-test('in a diff editor that is not ours (Source Control, Claude Code), our green is not painted over its own', async () => {
+test('in a diff editor that is not ours (Source Control, Claude Code, a multi-file diff), our green is not painted over its own', async () => {
   const f = path.join(workspace, 'scm.c');
   fs.writeFileSync(f, 'a\n'); store.capture(f, 's'); fs.writeFileSync(f, 'a\nb\n');
   const painted = [];
@@ -378,6 +378,13 @@ test('in a diff editor that is not ours (Source Control, Claude Code), our green
     calls.commands.get('agentReview.refresh')();
     await new Promise((r) => setTimeout(r, 200));
     assert.ok(painted.length && painted.every((n) => n === 0), 'no green or red from us in their diff');
+    // A multi-file diff (Source Control's "View All Changes", Claude Code's review): its editors belong to no tab.
+    editor.viewColumn = undefined;
+    painted.length = 0;
+    calls.commands.get('agentReview.refresh')();
+    await new Promise((r) => setTimeout(r, 200));
+    assert.ok(painted.length && painted.every((n) => n === 0), 'none in a multi-file diff either');
+    editor.viewColumn = 1;
     // The same file in a plain editor is coloured as usual.
     const plain = new vscode.TabInputText(); plain.uri = Uri.file(f);
     tab.input = plain;

@@ -2,7 +2,7 @@
   "name": "keep-or-undo",
   "displayName": "Keep or Undo",
   "description": "Review Claude Code and Codex edits Cursor-style: Keep or Undo each change, a file or everything, inline in VS Code. One-click setup, private local storage, and the agent hears what you undid.",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "icon": "media/icon.png",
   "publisher": "nguyen-v",
   "author": "Smith Pateliya (original); coprod (hardened fork)",

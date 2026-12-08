@@ -591,7 +591,7 @@ function hunkRange(doc, h) {
 function renderEditor(editor) {
   const fsPath = editor.document.uri.scheme === 'file' ? editor.document.uri.fsPath : null;
   const entry = fsPath && files.get(fsPath);
-  if (!entry || inReviewDiff(editor) || inAnyDiff(editor)) { // a diff editor colours old (red) and new (green) itself
+  if (!entry || !plainEditor(editor)) { // any other view colours old (red) and new (green) itself
     editor.setDecorations(addedDeco, []);
     editor.setDecorations(removedDeco, []);
     return;
@@ -762,14 +762,15 @@ function inReviewDiff(editor) {
   return !!(group && isReviewTab(group.activeTab, editor.document.uri.fsPath));
 }
 
-// Any diff editor showing this file: ours, Source Control's, Claude Code's, the Timeline's. It colours the
-// lines itself, against its own baseline, so our green on top would be a second layer that doesn't line up.
-function inAnyDiff(editor) {
+// Our green and red go only on a file's own editor: the active tab of its group, opened as plain text. Every
+// other view of the file colours lines itself, against its own baseline, so ours on top would be a second
+// layer that doesn't line up: our review, Source Control's or Claude Code's diff, a multi-file diff (its
+// editors belong to no tab), the merge editor, the Timeline.
+function plainEditor(editor) {
+  if (editor.viewColumn === undefined) return false; // not in a tab: inside a multi-file diff, a notebook, a chat
   const group = vscode.window.tabGroups.all.find((g) => g.viewColumn === editor.viewColumn);
   const input = group && group.activeTab && group.activeTab.input;
-  if (!(input instanceof vscode.TabInputTextDiff)) return false;
-  const uri = editor.document.uri.toString();
-  return [input.original, input.modified].some((u) => u && u.toString() === uri);
+  return input instanceof vscode.TabInputText && !!input.uri && input.uri.toString() === editor.document.uri.toString();
 }
 
 function reviewMode() {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.5
+
+- **Two-tone green, the rest of it:** 0.4.4 kept the review's colours out of single-file diff editors only. In a multi-file diff (Source Control's **View All Changes**, a review of several files) they were still painted on top of the diff's own green. The review's green and red now go only on a file's plain editor tab, and nowhere else.
+
 ## 0.4.4
 
 - **Files a script generates are seen even when the shell sits in another repository:** a command was only checked in the repository of the folder its shell was in. When Claude's shell was in a submodule and it ran `cd /project && python3 generate.py`, the files generated in the project were missed. Commands are now checked in every repository they can reach: the shell's, the folders they `cd` into, the project folder, the repository above a submodule and its submodules. Only the first gets the line-ending scan, so the others add one `git status` each.
