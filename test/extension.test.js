@@ -42,7 +42,7 @@ const vscode = {
     textDocuments: [],
     getConfiguration: () => ({ get: (k, d) => (k in configValues ? configValues[k] : d), update: (...a) => { calls.configUpdates.push(a); return refuseSettings ? Promise.reject(new Error('not a registered configuration')) : Promise.resolve(); } }),
     onDidChangeTextDocument: event(), onWillSaveTextDocument: (fn) => { calls.willSave = fn; return disposable; }, onDidOpenTextDocument: event(), onDidCloseTextDocument: event(), onDidChangeConfiguration: event(),
-    registerTextDocumentContentProvider: () => disposable,
+    registerTextDocumentContentProvider: (scheme, provider) => { calls.baseProvider = provider; return disposable; },
     openTextDocument: (uri) => { calls.opened.push(uri.fsPath); return Promise.resolve({ uri, getText: () => fs.readFileSync(uri.fsPath, 'utf8'), positionAt: (o) => ({ offset: o }), save: () => Promise.resolve(true) }); },
     applyEdit: () => Promise.resolve(false),
     fs: { delete: (uri) => { calls.opened.push('delete:' + uri.fsPath); return Promise.resolve(); },
@@ -464,6 +464,19 @@ test('the list filter and the Outside toggle decide what the list, the next-file
     for (const f of [a, b, g, w]) store.remove(f);
     calls.commands.get('agentReview.refresh')();
   }
+});
+
+test('after Keep File, what you type in the review still open shows no difference (it is not a change to review)', async () => {
+  const f = path.join(workspace, 'kept.c');
+  fs.writeFileSync(f, 'a\n'); store.capture(f, 's'); fs.writeFileSync(f, 'a\nb\n');
+  calls.commands.get('agentReview.refresh')();
+  const base = () => calls.baseProvider.provideTextDocumentContent(vscode.Uri.file(f).with({ scheme: 'agentreview-base' }));
+  assert.strictEqual(base(), 'a\n', 'under review: the left side is the text before the change');
+  await calls.commands.get('agentReview.acceptFile')({ fsPath: f });
+  fs.writeFileSync(f, 'a\nb\nmine\n'); // typed by you afterwards
+  calls.commands.get('agentReview.refresh')();
+  assert.strictEqual(base(), 'a\nb\nmine\n', 'nothing to review: the left side is the file as it is, so no green');
+  store.remove(f);
 });
 
 test('the Agent Changes list can sit under Claude Code\'s chat; every open copy stays up to date', async () => {

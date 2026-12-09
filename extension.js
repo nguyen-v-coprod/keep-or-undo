@@ -400,7 +400,7 @@ function refresh(fsPath) {
     for (const r of seen) if (Date.now() - r.at < EARLY_MS) { addReload(fsPath, before, r.after); before = r.after; }
   }
   // The left side of an open review diff follows the baseline (an Accept changes it).
-  const base = rec ? rec.text : undefined;
+  const base = rec ? baseText(fsPath, rec) : undefined;
   if (lastBase.get(fsPath) !== base) {
     if (base === undefined) lastBase.delete(fsPath); else lastBase.set(fsPath, base);
     if (baseChanged) baseChanged.fire(baseUri(fsPath));
@@ -752,6 +752,15 @@ function refreshFileAndRender(fsPath) {
 }
 
 // ---------- the review diff (old lines red above, new lines green below) ----------
+
+// The review diff's left side: the baseline while the file has changes to review. With nothing left (all
+// kept or undone), the file as it is now: the review stays open until you look elsewhere, and what you type
+// there meanwhile is yours, not a change to review, so it must not show as green lines without links.
+function baseText(fsPath, rec) {
+  if (rec && files.has(fsPath)) return rec.text;
+  const now = currentText(fsPath);
+  return now ?? (rec ? rec.text : '');
+}
 
 // The file's own URI under the baseline scheme: on Windows its path is /c:/…, not the fsPath c:\….
 function baseUri(fsPath) {
@@ -1814,8 +1823,7 @@ function activate(context) {
     onDidChange: baseChanged.event,
     provideTextDocumentContent(uri) {
       const fsPath = uri.with({ scheme: 'file' }).fsPath;
-      const rec = store.read(fsPath);
-      return rec ? rec.text : (currentText(fsPath) ?? ''); // no record: nothing to review, so no difference
+      return baseText(fsPath, store.read(fsPath)); // nothing to review: no difference
     },
   };
 

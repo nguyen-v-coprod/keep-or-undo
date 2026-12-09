@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- **No stray green after Keep File:** the review stays open after its last change is kept or undone, until you look elsewhere. What you typed there meanwhile showed as green lines with no Undo / Keep, until the file was reopened. With nothing left to review, the review now compares the file with itself, so your own edits show no difference.
+
 ## 0.4.9
 
 - **Filter the list:** a box above the changed files takes globs and words like VS Code's "files to include" (`src/**`, `*.{c,h}`, `!test/**`, `spi`), and an **Outside** toggle hides or shows files outside the workspace. The ‹ › file arrows, the `File n of m` count, **Review**, **Keep All** and **Undo All** follow what the list shows; hidden files stay under review. Kept per workspace.
