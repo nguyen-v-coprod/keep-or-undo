@@ -600,7 +600,7 @@ function renderEditor(editor) {
   const plain = !!entry && plainEditor(editor);
   // Our review diff colours the lines itself, but forceInlineDiff turns off its wide strip by the scrollbar:
   // there, only the marks in the scrollbar, no colour on the lines (that would be a second coat of green).
-  const review = !!entry && !plain && editor.viewColumn !== undefined && inReviewDiff(editor);
+  const review = !!entry && !plain && inReviewDiff(editor);
   const added = [], removed = [];
   if (plain || review) {
     const doc = editor.document;
@@ -774,9 +774,13 @@ function isReviewTab(tab, fsPath) {
     && (fsPath === undefined || input.modified.fsPath === fsPath);
 }
 
+// VS Code gives an editor a viewColumn only when it is a tab by itself: both sides of a diff have none
+// (MainThreadTextEditor.matches compares the tab's control, which for a diff is the diff widget). So the file's
+// editor is in its review when it has no column and a review of it is in front in some group.
 function inReviewDiff(editor) {
-  const group = vscode.window.tabGroups.all.find((g) => g.viewColumn === editor.viewColumn);
-  return !!(group && isReviewTab(group.activeTab, editor.document.uri.fsPath));
+  if (editor.viewColumn !== undefined || editor.document.uri.scheme !== 'file') return false;
+  const p = editor.document.uri.fsPath;
+  return vscode.window.tabGroups.all.some((g) => isReviewTab(g.activeTab, p));
 }
 
 // Our green and red go only on a file's own editor: the active tab of its group, opened as plain text. Every

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- **Scrollbar marks, for real:** 0.5.0 drew them only in an editor with a tab column, and VS Code gives none to the editor inside a diff, so they never showed in the review. The review is now recognised by the review tab in front, which also keeps the ‹ › file arrows on a review whose changes are all decided.
+
 ## 0.5.0
 
 - **Changes marked in the scrollbar again:** with `forceInlineDiff` on, the review diff has no strip of its own by the scrollbar, and since 0.4.5 the extension drew nothing there either. New lines are now marked green and removed lines red in the review's scrollbar (left lane), without colouring the lines a second time.

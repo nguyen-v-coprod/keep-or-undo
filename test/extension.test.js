@@ -369,7 +369,8 @@ test('in a diff editor that is not ours (Source Control, Claude Code, a multi-fi
   const painted = [];
   const doc = { uri: Uri.file(f), lineCount: 2, lineAt: (i) => ({ range: { end: { character: 1 } }, text: '' }), getText: () => 'a\nb\n', isDirty: false };
   const marks = [];
-  const editor = { document: doc, viewColumn: 1, selection: null, revealRange() {},
+  // Like VS Code: the editor inside a diff tab has no viewColumn, only a tab's own editor has one.
+  const editor = { document: doc, viewColumn: undefined, selection: null, revealRange() {},
     setDecorations: (type, ranges) => (type.options.backgroundColor || type.options.borderColor ? painted : marks).push(ranges.length) };
   const diff = new vscode.TabInputTextDiff();
   diff.original = { scheme: 'git', fsPath: f, toString: () => `git:${f}` };
@@ -392,12 +393,14 @@ test('in a diff editor that is not ours (Source Control, Claude Code, a multi-fi
     assert.ok(painted.length && painted.every((n) => n === 0), 'no second coat of green in our review');
     assert.ok(marks.some((n) => n > 0), 'the changes are marked in its scrollbar');
     diff.original = { scheme: 'git', fsPath: f, toString: () => `git:${f}` };
-    // A multi-file diff (Source Control's "View All Changes", Claude Code's review): its editors belong to no tab.
-    editor.viewColumn = undefined;
-    painted.length = 0;
+    // A multi-file diff (Source Control's "View All Changes", Claude Code's review): its editors belong to no
+    // tab either, and no review of the file is in front.
+    tab.input = new vscode.TabInputText(); tab.input.uri = Uri.file(path.join(workspace, 'other.txt'));
+    painted.length = 0; marks.length = 0;
     calls.commands.get('agentReview.refresh')();
     await new Promise((r) => setTimeout(r, 200));
     assert.ok(painted.length && painted.every((n) => n === 0), 'none in a multi-file diff either');
+    assert.ok(marks.every((n) => n === 0), 'nor marks');
     editor.viewColumn = 1;
     // The same file in a plain editor is coloured as usual.
     const plain = new vscode.TabInputText(); plain.uri = Uri.file(f);
