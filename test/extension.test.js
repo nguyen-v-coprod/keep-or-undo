@@ -398,15 +398,19 @@ test('in a diff editor that is not ours (Source Control, Claude Code, a multi-fi
   }
 });
 
-test('the Undo / Keep hover highlights nothing, so the change keeps its green under it', async () => {
+test('no Undo / Keep hover over the language\'s own while the links show; without them it highlights nothing', async () => {
   const f = path.join(workspace, 'hover.c');
   fs.writeFileSync(f, 'a\n'); store.capture(f, 's'); fs.writeFileSync(f, 'a\nb\nc\nd\n');
   calls.commands.get('agentReview.refresh')();
   const doc = { uri: Uri.file(f), lineCount: 4, languageId: 'c', lineAt: () => ({ range: { end: { character: 1 } } }) };
   const pos = new vscode.Position(2, 0);
-  const hover = calls.hover.provideHover(doc, pos);
-  assert.ok(hover, 'shown over a change');
-  assert.deepStrictEqual([hover.range.start, hover.range.end], [pos, pos], 'an empty range: no hover highlight over the lines');
+  assert.strictEqual(calls.hover.provideHover(doc, pos), undefined, 'the links under the change are there: the language\'s own hover is left alone');
+  configValues.codeLens = false; configValues.inlineBar = 'never';
+  try {
+    const hover = calls.hover.provideHover(doc, pos);
+    assert.ok(hover, 'with no links and no bar, the hover stands in for them');
+    assert.deepStrictEqual([hover.range.start, hover.range.end], [pos, pos], 'an empty range: no hover highlight over the lines');
+  } finally { delete configValues.codeLens; delete configValues.inlineBar; }
 });
 
 test('the Agent Changes list can sit under Claude Code\'s chat; every open copy stays up to date', async () => {

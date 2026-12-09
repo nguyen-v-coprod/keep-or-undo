@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.7
+
+- **Normal hover back:** hovering a change no longer shows an Undo / Keep box over the language's own hover; the links under the change and the bar in the gutter already do this. The box only stands in when both are turned off.
+- **Shorter file tooltip:** hovering a file in the list shows only its path, without the "(new file)", "(outside the workspace)" and agent notes.
+
 ## 0.4.6
 
 - **The green stays under the Undo / Keep hover:** the hover covered the whole change with the theme's hover highlight, which is opaque in most dark themes, so the lines lost their green while it was shown. It now highlights nothing.

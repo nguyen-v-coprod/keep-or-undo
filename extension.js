@@ -567,8 +567,11 @@ function showBar() {
   return !reviewMode();
 }
 
+// Only a stand-in when neither the Undo / Keep links nor the gutter bar is shown: otherwise it repeats them
+// and sits on top of the language's own hover (types, docs, errors).
 function provideHover(doc, pos) {
   if (doc.uri.scheme !== 'file') return undefined;
+  if (config().get('codeLens', true) || showBar()) return undefined;
   const entry = files.get(doc.uri.fsPath);
   const i = entry ? D.hunkAtLine(entry.hunks, pos.line) : -1;
   if (i < 0) return undefined;
@@ -1484,7 +1487,6 @@ function filesState() {
     return {
       path: p, rel: rels[i], name: names[i], added, removed, created: !e.rec.existed, where: whereOutside(p),
       icon: filesView.iconFor(path.basename(p)),
-      sources: (e.rec.sources || ['claude']).map((s) => s === 'codex' ? 'Codex' : s === 'manual' ? 'Manual' : 'Claude Code').join(' + '),
     };
   });
 }

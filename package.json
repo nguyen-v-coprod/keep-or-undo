@@ -2,7 +2,7 @@
   "name": "keep-or-undo",
   "displayName": "Keep or Undo",
   "description": "Review Claude Code and Codex edits Cursor-style: Keep or Undo each change, a file or everything, inline in VS Code. One-click setup, private local storage, and the agent hears what you undid.",
-  "version": "0.4.6",
+  "version": "0.4.7",
   "icon": "media/icon.png",
   "publisher": "nguyen-v",
   "author": "Smith Pateliya (original); coprod (hardened fork)",
@@ -429,7 +429,7 @@
         "agentReview.codeLens": {
           "type": "boolean",
           "default": true,
-          "description": "Show Undo / Keep links under each change."
+          "description": "Show Undo / Keep links under each change. With these off and the bar off, Undo / Keep show on hover instead."
         },
         "agentReview.openAs": {
           "type": "string",
@@ -440,7 +440,7 @@
           "default": "inlineDiff",
           "enumDescriptions": [
             "Show a file an agent changed as an inline diff: old lines red above, new lines green below, Accept / Reject under each change.",
-            "Keep the normal editor: new lines highlighted green, a red marker where old lines were (hover to see them)."
+            "Keep the normal editor: new lines highlighted green, a red marker where old lines were (open its bar in the gutter to see them)."
           ],
           "description": "How files with pending agent changes are shown."
         },
