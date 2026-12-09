@@ -50,7 +50,7 @@ const vscode = {
   },
   window: {
     activeTextEditor: undefined, visibleTextEditors: [],
-    createTextEditorDecorationType: () => disposable, createStatusBarItem: item,
+    createTextEditorDecorationType: (options) => ({ options, dispose() {} }), createStatusBarItem: item,
     createTreeView: () => ({ dispose() {}, onDidChangeVisibility: event(), reveal() {} }),
     registerWebviewViewProvider: (id, provider) => { calls.panelProvider = provider; return disposable; },
     showInformationMessage: (m) => { calls.info.push(m); const a = infoAnswer; infoAnswer = undefined; return Promise.resolve(a); },
@@ -368,7 +368,9 @@ test('in a diff editor that is not ours (Source Control, Claude Code, a multi-fi
   fs.writeFileSync(f, 'a\n'); store.capture(f, 's'); fs.writeFileSync(f, 'a\nb\n');
   const painted = [];
   const doc = { uri: Uri.file(f), lineCount: 2, lineAt: (i) => ({ range: { end: { character: 1 } }, text: '' }), getText: () => 'a\nb\n', isDirty: false };
-  const editor = { document: doc, viewColumn: 1, setDecorations: (type, ranges) => painted.push(ranges.length), selection: null, revealRange() {} };
+  const marks = [];
+  const editor = { document: doc, viewColumn: 1, selection: null, revealRange() {},
+    setDecorations: (type, ranges) => (type.options.backgroundColor || type.options.borderColor ? painted : marks).push(ranges.length) };
   const diff = new vscode.TabInputTextDiff();
   diff.original = { scheme: 'git', fsPath: f, toString: () => `git:${f}` };
   diff.modified = Uri.file(f);
@@ -380,6 +382,16 @@ test('in a diff editor that is not ours (Source Control, Claude Code, a multi-fi
     calls.commands.get('agentReview.refresh')();
     await new Promise((r) => setTimeout(r, 200));
     assert.ok(painted.length && painted.every((n) => n === 0), 'no green or red from us in their diff');
+    assert.ok(marks.every((n) => n === 0), 'nor marks in its scrollbar');
+    // Our own review diff: VS Code colours the lines, we only mark the changes in the scrollbar (its own
+    // strip is off with forceInlineDiff).
+    diff.original = { scheme: 'agentreview-base', fsPath: f, toString: () => `agentreview-base:${f}` };
+    painted.length = 0; marks.length = 0;
+    calls.commands.get('agentReview.refresh')();
+    await new Promise((r) => setTimeout(r, 200));
+    assert.ok(painted.length && painted.every((n) => n === 0), 'no second coat of green in our review');
+    assert.ok(marks.some((n) => n > 0), 'the changes are marked in its scrollbar');
+    diff.original = { scheme: 'git', fsPath: f, toString: () => `git:${f}` };
     // A multi-file diff (Source Control's "View All Changes", Claude Code's review): its editors belong to no tab.
     editor.viewColumn = undefined;
     painted.length = 0;

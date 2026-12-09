@@ -2,6 +2,7 @@
 
 ## 0.5.0
 
+- **Changes marked in the scrollbar again:** with `forceInlineDiff` on, the review diff has no strip of its own by the scrollbar, and since 0.4.5 the extension drew nothing there either. New lines are now marked green and removed lines red in the review's scrollbar (left lane), without colouring the lines a second time.
 - **No stray green after Keep File:** the review stays open after its last change is kept or undone, until you look elsewhere. What you typed there meanwhile showed as green lines with no Undo / Keep, until the file was reopened. With nothing left to review, the review now compares the file with itself, so your own edits show no difference.
 
 ## 0.4.9

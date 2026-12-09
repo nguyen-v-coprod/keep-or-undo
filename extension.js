@@ -78,7 +78,7 @@ const early = new Map();
 const EARLY_MS = 60000;
 let undoChain = Promise.resolve();
 
-let controller, addedDeco, removedDeco, statusItem, codeLensEmitter, baseProvider, nav;
+let controller, addedDeco, removedDeco, addedMark, removedMark, statusItem, codeLensEmitter, baseProvider, nav;
 const timers = new Map();
 
 function key(h) {
@@ -597,23 +597,24 @@ function hunkRange(doc, h) {
 function renderEditor(editor) {
   const fsPath = editor.document.uri.scheme === 'file' ? editor.document.uri.fsPath : null;
   const entry = fsPath && files.get(fsPath);
-  if (!entry || !plainEditor(editor)) { // any other view colours old (red) and new (green) itself
-    editor.setDecorations(addedDeco, []);
-    editor.setDecorations(removedDeco, []);
-    return;
-  }
-  const doc = editor.document;
+  const plain = !!entry && plainEditor(editor);
+  // Our review diff colours the lines itself, but forceInlineDiff turns off its wide strip by the scrollbar:
+  // there, only the marks in the scrollbar, no colour on the lines (that would be a second coat of green).
+  const review = !!entry && !plain && editor.viewColumn !== undefined && inReviewDiff(editor);
   const added = [], removed = [];
-  for (const h of entry.hunks) {
-    const range = hunkRange(doc, h);
-    if (h.newLines.length > 0) added.push({ range });
-    if (h.oldLines.length > 0) {
-      const at = new vscode.Range(range.start.line, 0, range.start.line, 0);
-      removed.push({ range: at });
+  if (plain || review) {
+    const doc = editor.document;
+    for (const h of entry.hunks) {
+      const range = hunkRange(doc, h);
+      if (h.newLines.length > 0) added.push({ range });
+      if (h.oldLines.length > 0) removed.push({ range: new vscode.Range(range.start.line, 0, range.start.line, 0) });
     }
   }
-  editor.setDecorations(addedDeco, added);
-  editor.setDecorations(removedDeco, removed);
+  // Any other view (someone else's diff, a multi-file diff) colours old (red) and new (green) itself.
+  editor.setDecorations(addedDeco, plain ? added : []);
+  editor.setDecorations(removedDeco, plain ? removed : []);
+  editor.setDecorations(addedMark, review ? added : []);
+  editor.setDecorations(removedMark, review ? removed : []);
 }
 
 // A change that only removes lines, in the review diff. VS Code draws the removed (red) lines above the line
@@ -1801,6 +1802,14 @@ function activate(context) {
     overviewRulerColor: new vscode.ThemeColor('editorOverviewRuler.deletedForeground'),
     overviewRulerLane: vscode.OverviewRulerLane.Left,
   });
+  addedMark = vscode.window.createTextEditorDecorationType({
+    overviewRulerColor: new vscode.ThemeColor('editorOverviewRuler.addedForeground'),
+    overviewRulerLane: vscode.OverviewRulerLane.Left,
+  });
+  removedMark = vscode.window.createTextEditorDecorationType({
+    overviewRulerColor: new vscode.ThemeColor('editorOverviewRuler.deletedForeground'),
+    overviewRulerLane: vscode.OverviewRulerLane.Left,
+  });
   controller = vscode.comments.createCommentController(CONTROLLER_ID, 'Keep or Undo');
   statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   statusItem.command = 'agentReview.showChangedFiles';
@@ -1833,7 +1842,7 @@ function activate(context) {
   noteClaudeCode();
   const reg = (id, fn) => vscode.commands.registerCommand(`agentReview.${id}`, fn);
   context.subscriptions.push(
-    addedDeco, removedDeco, controller, statusItem, codeLensEmitter,
+    addedDeco, removedDeco, addedMark, removedMark, controller, statusItem, codeLensEmitter,
     vscode.workspace.registerTextDocumentContentProvider(BASE_SCHEME, baseProvider),
     vscode.languages.registerCodeLensProvider({ scheme: 'file' }, new Lenses(codeLensEmitter)),
     vscode.window.registerWebviewViewProvider('agentReview.changes', filesPanel),
