@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.9
+
+- **Filter the list:** a box above the changed files takes globs and words like VS Code's "files to include" (`src/**`, `*.{c,h}`, `!test/**`, `spi`), and an **Outside** toggle hides or shows files outside the workspace. The ‹ › file arrows, the `File n of m` count, **Review**, **Keep All** and **Undo All** follow what the list shows; hidden files stay under review. Kept per workspace.
+- Turning `agentReview.includeOutsideWorkspace` off or on now updates the list straight away.
+- **Undo / Keep right under the green:** when lines were added (or removed) next to lines just like them (`}`, blank lines, `// ---`, ` *`), the review picked a different place for the block than VS Code's diff, so the links could sit a few lines below the green. It now places the block the same way VS Code does, where the indentation at its edges is lowest.
+
 ## 0.4.7
 
 - **Normal hover back:** hovering a change no longer shows an Undo / Keep box over the language's own hover; the links under the change and the bar in the gutter already do this. The box only stands in when both are turned off.

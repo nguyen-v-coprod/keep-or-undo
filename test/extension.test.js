@@ -73,7 +73,9 @@ require.cache.vscode = { id: 'vscode', filename: 'vscode', loaded: true, exports
 
 const store = require('../lib/store');
 const ext = require('../extension');
-const context = { subscriptions: [], globalState: { get: () => undefined, update: () => Promise.resolve() } };
+const workspaceValues = new Map();
+const context = { subscriptions: [], globalState: { get: () => undefined, update: () => Promise.resolve() },
+  workspaceState: { get: (k, d) => (workspaceValues.has(k) ? workspaceValues.get(k) : d), update: (k, v) => { workspaceValues.set(k, v); return Promise.resolve(); } } };
 
 test('activation writes nothing to agent settings or global VS Code settings', async () => {
   ext.activate(context);
@@ -411,6 +413,57 @@ test('no Undo / Keep hover over the language\'s own while the links show; withou
     assert.ok(hover, 'with no links and no bar, the hover stands in for them');
     assert.deepStrictEqual([hover.range.start, hover.range.end], [pos, pos], 'an empty range: no hover highlight over the lines');
   } finally { delete configValues.codeLens; delete configValues.inlineBar; }
+});
+
+test('the list filter and the Outside toggle decide what the list, the next-file arrows and Keep All see', async () => {
+  const dir = path.join(workspace, 'flt');
+  fs.mkdirSync(path.join(dir, 'gen'), { recursive: true });
+  const a = path.join(dir, 'a.c'), b = path.join(dir, 'b.h'), g = path.join(dir, 'gen', 'g.c');
+  const tree = path.join(outside, 'repo2', '.claude', 'worktrees', 'flt');
+  fs.mkdirSync(tree, { recursive: true });
+  const w = path.join(tree, 'w.c');
+  for (const f of [a, b, g, w]) { fs.writeFileSync(f, 'old\n'); store.capture(f, 'flt'); fs.writeFileSync(f, 'new\n'); }
+
+  const posted = [];
+  let onMessage;
+  calls.panelProvider.resolveWebviewView({
+    webview: { options: {}, html: '', onDidReceiveMessage: (fn) => { onMessage = fn; return disposable; }, postMessage: (m) => { posted.push(m); return Promise.resolve(true); } },
+    onDidChangeVisibility: event(), onDidDispose: event(), visible: true, badge: undefined,
+  });
+  const last = async () => { await new Promise((r) => setTimeout(r, 120)); return posted.filter((m) => m.type === 'state').pop(); };
+  calls.commands.get('agentReview.refresh')();
+  try {
+    await onMessage({ type: 'filter', text: 'flt/**/*.c, !gen' });
+    let st = await last();
+    assert.deepStrictEqual(st.files.map((f) => f.path), [a], 'only flt/a.c: b.h is no .c, gen/ is left out, the worktree is not under flt/');
+    assert.ok(st.filter.total > 1 && st.filter.text === 'flt/**/*.c, !gen');
+    assert.strictEqual(workspaceValues.get('agentReview.filter'), 'flt/**/*.c, !gen', 'kept for this workspace');
+
+    // The ‹ › file arrows only go to shown files.
+    calls.executed.length = 0;
+    await calls.commands.get('agentReview.nextFile')();
+    const diffs = calls.executed.filter((c) => c[0] === 'vscode.diff').map((c) => c[2].fsPath);
+    assert.deepStrictEqual(diffs, [a]);
+
+    // Keep All keeps the shown files only.
+    await onMessage({ type: 'keepAll' });
+    assert.ok(store.read(a).resolved, 'the shown file is kept');
+    assert.ok([b, g, w].every((f) => !store.read(f).resolved), 'the hidden ones stay under review');
+
+    // The Outside toggle: worktree files show, then hide.
+    await onMessage({ type: 'filter', text: '*.c' });
+    st = await last();
+    assert.ok(st.files.some((f) => f.path === w) && st.filter.outside >= 1);
+    await onMessage({ type: 'hideOutside', value: true });
+    st = await last();
+    assert.ok(!st.files.some((f) => f.path === w), 'hidden by the toggle');
+    assert.ok(st.files.some((f) => f.path === g));
+    assert.strictEqual(st.filter.hideOutside, true);
+  } finally {
+    workspaceValues.clear();
+    for (const f of [a, b, g, w]) store.remove(f);
+    calls.commands.get('agentReview.refresh')();
+  }
 });
 
 test('the Agent Changes list can sit under Claude Code\'s chat; every open copy stays up to date', async () => {

@@ -11,6 +11,7 @@ const store = require('./lib/store');
 const shell = require('./lib/bash');
 const D = require('./lib/diff');
 const filesView = require('./lib/filesView');
+const fileFilter = require('./lib/fileFilter');
 const decisions = require('./lib/decisions');
 const turns = require('./lib/turns');
 const hookSetup = require('./hook/setup');
@@ -675,7 +676,8 @@ function updateContext() {
   // elsewhere), so you can go on to the next file from there.
   const ed = vscode.window.activeTextEditor;
   const onReview = !!(p && (files.has(p) || (ed && inReviewDiff(ed))));
-  vscode.commands.executeCommand('setContext', 'agentReview.canGoFile', onReview && files.size > (files.has(p) ? 1 : 0));
+  const shown = onReview ? shownOrder() : [];
+  vscode.commands.executeCommand('setContext', 'agentReview.canGoFile', onReview && shown.length > (shown.includes(p) ? 1 : 0));
   // Cmd+Z / Cmd+Shift+Z go through editorUndo / editorRedo in a file Claude changed or with decisions to undo.
   const tracked = !!(p && (recorded.has(p) || reloads.has(p) || stepFor(undoStack, p) || stepFor(redoStack, p)));
   vscode.commands.executeCommand('setContext', 'agentReview.tracked', tracked);
@@ -702,9 +704,9 @@ function updateCursor() {
   const KEYS = keyLabels();
   // Where you are, like the counts in Cursor's bar: "Change 1 of 3 · File 1 of 2". The buttons themselves are
   // in the editor's title bar; the status bar only stands in for them when the Undo / Keep links are off.
-  const order = filesOrder();
+  const order = shownOrder();
   const fileAt = order.indexOf(activePath()) + 1;
-  nav.pos.text = `Change ${at.index + 1} of ${n}` + (order.length > 1 ? ` · File ${fileAt} of ${order.length}` : '');
+  nav.pos.text = `Change ${at.index + 1} of ${n}` + (order.length > 1 && fileAt ? ` · File ${fileAt} of ${order.length}` : '');
   if (config().get('codeLens', true)) {
     for (const [name, item] of Object.entries(nav)) { if (name === 'pos') item.show(); else item.hide(); }
     return;
@@ -1356,17 +1358,22 @@ async function rejectFile(arg) {
 }
 
 async function acceptAll() {
-  const paths = [...files.keys()];
+  const paths = shownOrder();
   if (!paths.length) return;
   await act('Keep all files', paths, () => { for (const p of paths) store.resolve(p, currentText(p)); }, true);
 }
 
 async function rejectAll() {
-  const paths = [...files.keys()];
+  const paths = shownOrder();
   if (!paths.length) return;
   const outside = paths.filter((p) => !inWorkspace(p)).map((p) => tilde(p));
+  const hidden = files.size - paths.length;
+  const detail = [
+    outside.length ? `Including ${outside.length === 1 ? 'this file' : 'these files'} outside the workspace:\n${outside.join('\n')}` : '',
+    hidden ? `${hidden} file${hidden === 1 ? '' : 's'} hidden by the list's filter ${hidden === 1 ? 'is' : 'are'} left as ${hidden === 1 ? 'it is' : 'they are'}.` : '',
+  ].filter(Boolean).join('\n\n');
   const pick = await vscode.window.showWarningMessage(`Put back every pending change in ${paths.length} file${paths.length === 1 ? '' : 's'}?`,
-    { modal: true, ...(outside.length ? { detail: `Including ${outside.length === 1 ? 'this file' : 'these files'} outside the workspace:\n${outside.join('\n')}` } : {}) }, 'Undo All');
+    { modal: true, ...(detail ? { detail } : {}) }, 'Undo All');
   if (pick !== 'Undo All') return;
   await act('Undo all files', paths, async () => {
     for (const p of paths) {
@@ -1477,7 +1484,7 @@ class Lenses {
 let filesPanel = null;
 
 function filesState() {
-  const paths = filesOrder();
+  const paths = shownOrder();
   const rels = paths.map((p) => vscode.workspace.asRelativePath(p));
   const names = filesView.displayNames(rels);
   return paths.map((p, i) => {
@@ -1508,11 +1515,40 @@ function filesOrder() {
   return [...files.keys()].sort((x, y) => vscode.workspace.asRelativePath(x).localeCompare(vscode.workspace.asRelativePath(y)));
 }
 
+// The list's filter, kept per workspace: the text typed above the list (lib/fileFilter.js) and whether files
+// outside the workspace are hidden. The list, the next / previous file, the File n of m count and Keep All /
+// Undo All only see the files it shows; the others stay under review, just out of the way.
+function listFilter() {
+  const state = extensionContext && extensionContext.workspaceState;
+  const text = (state && state.get('agentReview.filter', '')) || '';
+  return { text: typeof text === 'string' ? text : '', hideOutside: !!(state && state.get('agentReview.hideOutside', false)) };
+}
+
+async function setListFilter(change) {
+  const state = extensionContext && extensionContext.workspaceState;
+  if (!state) return;
+  if ('text' in change) await state.update('agentReview.filter', String(change.text).slice(0, 500));
+  if ('hideOutside' in change) await state.update('agentReview.hideOutside', !!change.hideOutside);
+  renderStatus(); updateContext();
+}
+
+function shownTest() {
+  const f = listFilter();
+  const match = fileFilter.compile(f.text);
+  return (p) => !(f.hideOutside && !inWorkspace(p)) && match(vscode.workspace.asRelativePath(p));
+}
+
+// The files the list shows, in its order.
+function shownOrder() {
+  const shown = shownTest();
+  return filesOrder().filter(shown);
+}
+
 // The next / previous file to review, from the file in front, in panel order (wrapping around).
 async function goFile(step) {
   refreshAll();
-  const list = filesOrder();
-  if (!list.length) { vscode.window.setStatusBarMessage('Keep or Undo: nothing to review.', 3000); return; }
+  const list = shownOrder();
+  if (!list.length) { vscode.window.setStatusBarMessage(files.size ? 'Keep or Undo: the filter hides every file to review.' : 'Keep or Undo: nothing to review.', 3000); return; }
   const at = list.indexOf(activePath());
   const next = at < 0 ? (step > 0 ? 0 : list.length - 1) : (at + step + list.length) % list.length;
   await openForReview(list[next]);
@@ -1553,14 +1589,19 @@ class FilesPanel {
   }
 
   post() {
-    const files = filesState();
+    const shown = filesState();
     const checkpoints = checkpointsState();
-    for (const v of this.views) v.webview.postMessage({ type: 'state', files, checkpoints });
+    const f = listFilter();
+    const filter = { text: f.text, hideOutside: f.hideOutside, total: files.size,
+      outside: [...files.keys()].filter((p) => !inWorkspace(p)).length };
+    for (const v of this.views) v.webview.postMessage({ type: 'state', files: shown, checkpoints, filter });
   }
 
   async onMessage(m) {
     if (!m || typeof m !== 'object' || typeof m.type !== 'string') return;
     const p = typeof m.path === 'string' && files.has(m.path) && inScope(m.path) ? m.path : null;
+    if (m.type === 'filter') { if (typeof m.text === 'string') await setListFilter({ text: m.text }); return; }
+    if (m.type === 'hideOutside') { await setListFilter({ hideOutside: m.value === true }); return; }
     switch (m.type) {
       case 'ready': this.post(); return;
       case 'open': if (p) await openForReview(p); return;
@@ -1856,6 +1897,7 @@ function activate(context) {
       if (e.affectsConfiguration('agentReview.manageHook') || e.affectsConfiguration('agentReview.manageCodexHook')) checkHooks();
       if (e.affectsConfiguration('agentReview.cursorColors')) ensureCursorColors();
       if (e.affectsConfiguration('agentReview.checkpoints')) { try { turns.setEnabled(checkpointsOn()); } catch { /* hooks keep their last choice */ } }
+      if (e.affectsConfiguration('agentReview.includeOutsideWorkspace')) refreshAll();
       if (e.affectsConfiguration('agentReview')) renderAll();
     }),
   );

@@ -27,7 +27,7 @@ If you used **Change-by-Change Review** (publisher `smithp`), uninstall it and r
 
 The look follows Cursor:
 
-- **Agent Changes panel** (bottom panel; drag it to a sidebar if you prefer): `N Files` with **Undo All**, **Keep All** and **Review**, then one row per file with its icon, name and `+added -removed` lines. Click a row to open its review; hover it for **Undo** / **Keep** on that file. A file name is shown alone, or as `folder/…/name` when several files share it.
+- **Agent Changes panel** (bottom panel; drag it to a sidebar if you prefer): `N Files` with **Undo All**, **Keep All** and **Review**, then one row per file with its icon, name and `+added -removed` lines. Click a row to open its review; hover it for **Undo** / **Keep** on that file. A file name is shown alone, or as `folder/…/name` when several files share it. Under the header, a filter box like VS Code's "files to include": `src/**`, `*.c`, `src/*.{c,h}`, terms separated by commas, `!` to leave matches out (`*.c, !test/**`); a term without `* ? [ {` is looked for anywhere in the path (`drivers/`, `spi`). Next to it, **Outside** shows or hides files outside the workspace (worktrees, temp folders). The list, the ‹ › file arrows, `File n of m`, **Review**, **Keep All** and **Undo All** only see the files shown; the others stay under review. The filter is kept per workspace; Esc clears it.
 - **In the editor's title bar**: `‹ › Undo File Keep File`: previous / next file with changes, then Undo / Keep for the whole file; the status bar shows where you are (`Change 1 of 3 · File 2 of 5`).
 - **In the file**: old lines in red above the new lines in green (one-column review diff), and **Undo Ctrl+N · Keep Ctrl+Y** right under each change.
 
