@@ -901,10 +901,25 @@ function diffDecorationsWidth() {
   return base + (folding ? 16 : 0);
 }
 
-async function openReview(fsPath, { viewColumn, preserveFocus } = {}) {
+// `selection`: where to put the cursor (and scroll to) instead of the diff's first change.
+async function openReview(fsPath, { viewColumn, preserveFocus, selection } = {}) {
   await ensureDiffSettings();
   await vscode.commands.executeCommand('vscode.diff', baseUri(fsPath), vscode.Uri.file(fsPath),
-    `${path.basename(fsPath)} — Changes to review`, { preview: false, viewColumn, preserveFocus: !!preserveFocus });
+    `${path.basename(fsPath)} — Changes to review`, { preview: false, viewColumn, preserveFocus: !!preserveFocus, ...(selection ? { selection } : {}) });
+}
+
+// A plain editor about to be swapped for its review: keep where it was opened at (a search result, Go to
+// Definition, a link with a line), else the review would jump to its first change. Opened at the top (the
+// Explorer), the review starts at the first change as usual.
+const MAX_TAB_WAITS = 5;
+const tabWaits = new Map();
+function openedAt(column, fsPath) {
+  const ed = vscode.window.visibleTextEditors.find((e) => e.viewColumn === column
+    && e.document.uri.scheme === 'file' && e.document.uri.fsPath === fsPath);
+  if (!ed) return { ready: false };
+  const sel = ed.selection;
+  const top = !sel || (sel.isEmpty && sel.active.line === 0 && sel.active.character === 0);
+  return { ready: true, selection: top ? undefined : new vscode.Range(sel.start, sel.end) };
 }
 
 function isDirtyFile(fsPath) {
@@ -968,7 +983,11 @@ async function syncTabs() {
       const p = tab.input.uri.fsPath;
       if (!files.has(p) || plainOptOut.has(p) || isDirtyFile(p)) continue;
       const column = group.viewColumn;
-      await openReview(p, { viewColumn: column, preserveFocus: !group.isActive });
+      // The tab can show up before its editor (and the line it was opened at) does: wait for it a little.
+      const at = openedAt(column, p);
+      if (!at.ready && (tabWaits.get(p) || 0) < MAX_TAB_WAITS) { tabWaits.set(p, (tabWaits.get(p) || 0) + 1); later('tabWait', syncTabs, 40); continue; }
+      tabWaits.delete(p);
+      await openReview(p, { viewColumn: column, preserveFocus: !group.isActive, selection: at.selection });
       await closeTabIn(column, (tb) => tb.input instanceof vscode.TabInputText && tb.input.uri.fsPath === p);
     }
   } finally {

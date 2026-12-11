@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.2
+
+- **Search results open at the line found:** clicking a result in the Search view (or Go to Definition, a link with a line) on a file with changes to review opened its review at the first change instead. The review now opens where the file was opened. Opened at the top (from the Explorer), it still starts at the first change.
+
 ## 0.5.1
 
 - **Scrollbar marks, for real:** 0.5.0 drew them only in an editor with a tab column, and VS Code gives none to the editor inside a diff, so they never showed in the review. The review is now recognised by the review tab in front, which also keeps the ‹ › file arrows on a review whose changes are all decided.

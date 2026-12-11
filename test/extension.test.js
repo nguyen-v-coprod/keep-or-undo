@@ -340,7 +340,7 @@ test('Cursor colours go under the current theme, never over the user\'s own, and
   assert.deepStrictEqual(ext._withCursorColors(add({}), 'Dark Modern', false, false), {}, 'an empty theme block is removed');
 });
 
-test('a file with changes opened as a plain editor (Explorer, Quick Open) becomes its review at once', async () => {
+test('a file with changes opened as a plain editor becomes its review at once, at the line it was opened at', async () => {
   const f = path.join(workspace, 'explorer.js');
   fs.writeFileSync(f, 'a\n'); store.capture(f, 's'); fs.writeFileSync(f, 'b\n');
   calls.opened.length = 0;
@@ -349,17 +349,35 @@ test('a file with changes opened as a plain editor (Explorer, Quick Open) become
   assert.ok(calls.opened.includes(f), 'preloaded as soon as it has changes');
   const input = new vscode.TabInputText(); input.uri = Uri.file(f);
   const tab = { input, isActive: true };
-  const groups = vscode.window.tabGroups.all;
+  const groups = vscode.window.tabGroups.all, visible = vscode.window.visibleTextEditors;
   vscode.window.tabGroups.all = [{ viewColumn: 1, isActive: true, tabs: [tab], activeTab: tab }];
+  const at = (line, character, endCharacter = character) => ({ isEmpty: character === endCharacter, active: { line, character },
+    start: { line, character }, end: { line, character: endCharacter } });
+  const editor = { document: { uri: Uri.file(f), lineCount: 1, lineAt: () => ({ range: { end: { character: 1 } } }) }, viewColumn: 1, selection: at(0, 0), setDecorations() {} };
   calls.executed.length = 0;
   try {
+    // The tab shows up before its editor: the swap waits for it (and the line it was opened at).
     calls.commands.get('agentReview.refresh')(); // schedules a sync, normally 200ms out
-    await new Promise((r) => setTimeout(r, 40));
-    const diff = calls.executed.find((c) => c[0] === 'vscode.diff');
-    assert.ok(diff, 'swapped within 40ms');
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(!calls.executed.some((c) => c[0] === 'vscode.diff'), 'waits for the editor');
+    vscode.window.visibleTextEditors = [editor];
+    await new Promise((r) => setTimeout(r, 60));
+    let diff = calls.executed.find((c) => c[0] === 'vscode.diff');
+    assert.ok(diff, 'swapped as soon as its editor is there');
     assert.strictEqual(diff[2].fsPath, f);
+    assert.strictEqual(diff[4].selection, undefined, 'opened at the top (Explorer): the review starts at its first change');
+
+    // Opened at a line (a search result, Go to Definition): the review opens there, not at its first change.
+    editor.selection = at(0, 1, 2);
+    calls.executed.length = 0;
+    calls.commands.get('agentReview.refresh')();
+    await new Promise((r) => setTimeout(r, 40));
+    diff = calls.executed.find((c) => c[0] === 'vscode.diff');
+    assert.ok(diff);
+    assert.deepStrictEqual([diff[4].selection.start, diff[4].selection.end], [{ line: 0, character: 1 }, { line: 0, character: 2 }]);
   } finally {
     vscode.window.tabGroups.all = groups;
+    vscode.window.visibleTextEditors = visible;
   }
 });
 
