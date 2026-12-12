@@ -90,9 +90,11 @@ Like Cursor's **Restore checkpoint**: the **Checkpoints** list under the changed
 - shell commands are included in Git repositories (in other folders, files a command creates are still deleted, but files it rewrites can't be put back);
 - a dialog lists every file first, and which ones you (or another tool) changed since, whose changes would be lost; files with unsaved edits are left alone.
 
+**What a message changed.** Click a row (or press Enter on it) to unfold the files its message changed, with `+added -removed` lines for that message alone. Clicking a file opens a read-only diff of that message's change to it (titled with the message's first words), whereas a file in the Files list shows every pending change from all messages. These diffs have no Undo / Keep: keeping is about the file as it is now, and undoing one message's change under later ones would be a merge. Use **Restore** to go back to before a message. Messages saved by a hook older than 0.5.4 only kept a fingerprint of the content the agent left; their diffs show when that content can still be found (the next message's starting point, or the file as it is now), else the file is greyed out.
+
 **Redo Restore** (in the list, or the notification) puts everything back as it was before the restore. With `tellAgent` on, the agent hears at your next message that the files were restored to before that message, and should read them again. Also in the Command Palette: **Keep or Undo: Restore Checkpoint…** and **Redo Restore**. Works for Claude Code and Codex.
 
-The hooks save the files' earlier contents for this: privately in `~/.agent-change-review/turns`, each content stored once, kept for 14 days (100 messages per session). Sensitive, binary and very large files are never saved. Turn it off with `agentReview.checkpoints`.
+The hooks save the files' contents for this (before each message, and as the agent left them): privately in `~/.agent-change-review/turns`, each content stored once, kept for 14 days (100 messages per session). Sensitive, binary and very large files are never saved. Turn it off with `agentReview.checkpoints`.
 
 ## Settings
 
@@ -151,7 +153,7 @@ A security-hardened fork of [Change-by-Change Review](https://marketplace.visual
 ## Data and limits
 
 - Saved originals hold full file contents, in `~/.agent-change-review/baselines/` (`0700` / `0600`). Completed reviews are dropped after 7 days, unfinished ones after 30.
-- Checkpoints hold the contents of files before each message, and the first words of each message, in `~/.agent-change-review/turns/` (`0700` / `0600`), for 14 days.
+- Checkpoints hold the contents of files before each message and as the agent left them, and the first words of each message, in `~/.agent-change-review/turns/` (`0700` / `0600`), for 14 days.
 - Sensitive files (see `SENSITIVE_NAMES` / `SENSITIVE_DIRS` in `lib/store.js`) are never copied, so an agent's edits to them can't be reviewed here: use `git diff`.
 - Files with a Git `filter` attribute (Git LFS, git-crypt) are not captured from shell commands.
 - A shell command Claude Code runs in the background (`run_in_background`) is reported as soon as it starts. Its changes are recorded at that session's next hook event instead (its next edit or shell command, or your next message), for up to an hour after it started. What it changes after the session's last event, or more than an hour after it started, is not recorded.

@@ -179,11 +179,31 @@ test('a command run from a submodule that cds to the top repository (and the oth
     assert.deepStrictEqual({ base: rec.text, resolved: !!rec.resolved }, { base: 'L2\n', resolved: false });
   });
 
+test('what one message changed in a file can be shown: the content the agent left is saved too', async () => {
+  turns.start('sd', 'claude', proj, 'make d');
+  await tick();
+  turns.noteBefore('sd', 'claude', f('d.js'), 'D0\n', 'edit'); turns.noteAfter('sd', f('d.js'), 'D1\n');
+  turns.noteBefore('sd', 'claude', f('e.js'), null, 'shell'); turns.noteAfter('sd', f('e.js'), 'E\n');
+  turns.noteBefore('sd', 'claude', f('g.js'), 'G\n', 'shell'); turns.noteAfter('sd', f('g.js'), null);
+  const t = turns.list().find((x) => x.session === 'sd');
+  assert.deepStrictEqual(turns.turnFile(t, f('d.js')), { before: 'D0\n', after: 'D1\n' });
+  assert.deepStrictEqual(turns.turnFile(t, f('e.js')), { before: null, after: 'E\n' }, 'created');
+  assert.deepStrictEqual(turns.turnFile(t, f('g.js')), { before: 'G\n', after: null }, 'deleted');
+  assert.strictEqual(turns.turnFile(t, f('other.js')), null, 'not changed by that message');
+
+  // A message noted by an older hook (only the hash of the content left): the file as it is now, if it
+  // still has that content.
+  fs.unlinkSync(path.join(turns.dir(), 'blobs', t.files[f('d.js')].after));
+  assert.strictEqual(turns.turnFile(t, f('d.js'), 'D1\n').after, 'D1\n');
+  assert.strictEqual(turns.turnFile(t, f('d.js'), 'changed since\n').after, undefined, 'unknown, not guessed');
+});
+
 test('prune drops old turns and the contents only they used', () => {
   // s1's turns are 30 days old; the other sessions' are recent.
   const s1 = turns.list().filter((t) => t.session === 's1');
   const oldBlobs = s1.flatMap((t) => Object.values(t.files).map((x) => x.before)).filter(Boolean);
-  const recentBlobs = new Set(turns.list().filter((t) => t.session !== 's1').flatMap((t) => Object.values(t.files).map((x) => x.before)).filter(Boolean));
+  const recentBlobs = new Set(turns.list().filter((t) => t.session !== 's1').flatMap((t) => Object.values(t.files).flatMap((x) => [x.before, x.after])).filter(Boolean)
+    .filter((b) => turns.blob(b) !== undefined)); // (one was removed on purpose above)
   const file = fs.readdirSync(turns.dir()).filter((n) => n.startsWith('s-')).map((n) => path.join(turns.dir(), n))
     .find((p) => JSON.parse(fs.readFileSync(p, 'utf8')).session === 's1');
   const data = JSON.parse(fs.readFileSync(file, 'utf8'));

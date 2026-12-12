@@ -23,7 +23,9 @@ const disposable = { dispose() {} };
 const event = () => () => disposable;
 class EventEmitter { constructor() { this.event = event(); } fire() {} dispose() {} }
 class Range { constructor(a, b, c, d) { if (typeof a === 'object') Object.assign(this, { start: a, end: b }); else Object.assign(this, { start: { line: a, character: b }, end: { line: c, character: d } }); } }
-const Uri = { file: (p) => ({ scheme: 'file', fsPath: p, with() { return this; }, toString: () => `file://${p}` }), parse: (s) => ({ scheme: s.split(':')[0], fsPath: '', with() { return this; } }) };
+// with() keeps the path and takes a new scheme / query, like VS Code's (fsPath is the path whatever the scheme).
+const uriWith = function (ch) { const u = { ...this, ...ch }; u.toString = () => `${u.scheme}://${u.fsPath}${u.query ? '?' + u.query : ''}`; return u; };
+const Uri = { file: (p) => ({ scheme: 'file', fsPath: p, query: '', with: uriWith, toString: () => `file://${p}` }), parse: (s) => ({ scheme: s.split(':')[0], fsPath: '', with() { return this; } }) };
 const statusItems = [];
 const item = () => { const it = { text: '', shown: false, show() { this.shown = true; }, hide() { this.shown = false; }, dispose() {} }; statusItems.push(it); return it; };
 const vscode = {
@@ -42,7 +44,7 @@ const vscode = {
     textDocuments: [],
     getConfiguration: () => ({ get: (k, d) => (k in configValues ? configValues[k] : d), update: (...a) => { calls.configUpdates.push(a); return refuseSettings ? Promise.reject(new Error('not a registered configuration')) : Promise.resolve(); } }),
     onDidChangeTextDocument: event(), onWillSaveTextDocument: (fn) => { calls.willSave = fn; return disposable; }, onDidOpenTextDocument: event(), onDidCloseTextDocument: event(), onDidChangeConfiguration: event(),
-    registerTextDocumentContentProvider: (scheme, provider) => { calls.baseProvider = provider; return disposable; },
+    registerTextDocumentContentProvider: (scheme, provider) => { (calls.providers = calls.providers || {})[scheme] = provider; return disposable; },
     openTextDocument: (uri) => { calls.opened.push(uri.fsPath); return Promise.resolve({ uri, getText: () => fs.readFileSync(uri.fsPath, 'utf8'), positionAt: (o) => ({ offset: o }), save: () => Promise.resolve(true) }); },
     applyEdit: () => Promise.resolve(false),
     fs: { delete: (uri) => { calls.opened.push('delete:' + uri.fsPath); return Promise.resolve(); },
@@ -56,7 +58,7 @@ const vscode = {
     showInformationMessage: (m) => { calls.info.push(m); const a = infoAnswer; infoAnswer = undefined; return Promise.resolve(a); },
     showWarningMessage: (m) => { calls.warn.push(m); return Promise.resolve(warnAnswer); },
     showQuickPick: () => Promise.resolve(undefined), setStatusBarMessage: () => disposable,
-    onDidChangeTextEditorSelection: event(), onDidChangeVisibleTextEditors: event(), onDidChangeActiveTextEditor: event(),
+    onDidChangeTextEditorSelection: event(), onDidChangeVisibleTextEditors: (fn) => { calls.visibleChanged = fn; return disposable; }, onDidChangeActiveTextEditor: event(),
     tabGroups: { all: [], activeTabGroup: { viewColumn: 1, tabs: [] }, onDidChangeTabs: event(), close: () => Promise.resolve() },
   },
   comments: { createCommentController: () => ({ dispose() {}, createCommentThread: () => ({ dispose() {} }) }) },
@@ -361,9 +363,10 @@ test('a file with changes opened as a plain editor becomes its review at once, a
     await new Promise((r) => setTimeout(r, 10));
     assert.ok(!calls.executed.some((c) => c[0] === 'vscode.diff'), 'waits for the editor');
     vscode.window.visibleTextEditors = [editor];
-    await new Promise((r) => setTimeout(r, 60));
+    calls.visibleChanged();
+    await new Promise((r) => setTimeout(r, 15));
     let diff = calls.executed.find((c) => c[0] === 'vscode.diff');
-    assert.ok(diff, 'swapped as soon as its editor is there');
+    assert.ok(diff, 'swapped as soon as its editor is there, not at the next retry');
     assert.strictEqual(diff[2].fsPath, f);
     assert.strictEqual(diff[4].selection, undefined, 'opened at the top (Explorer): the review starts at its first change');
 
@@ -503,7 +506,7 @@ test('after Keep File, what you type in the review still open shows no differenc
   const f = path.join(workspace, 'kept.c');
   fs.writeFileSync(f, 'a\n'); store.capture(f, 's'); fs.writeFileSync(f, 'a\nb\n');
   calls.commands.get('agentReview.refresh')();
-  const base = () => calls.baseProvider.provideTextDocumentContent(vscode.Uri.file(f).with({ scheme: 'agentreview-base' }));
+  const base = () => calls.providers['agentreview-base'].provideTextDocumentContent(vscode.Uri.file(f).with({ scheme: 'agentreview-base' }));
   assert.strictEqual(base(), 'a\n', 'under review: the left side is the text before the change');
   await calls.commands.get('agentReview.acceptFile')({ fsPath: f });
   fs.writeFileSync(f, 'a\nb\nmine\n'); // typed by you afterwards
@@ -643,6 +646,59 @@ test('Restore checkpoint puts every file back to before a message, shell changes
   assert.strictEqual(fs.readFileSync(gen, 'utf8'), 'G\n');
   assert.ok(calls.opened.includes('delete:' + old));
   warnAnswer = undefined;
+});
+
+test('a checkpoint unfolds into the files its message changed, each opening that message\'s change alone, read-only', async () => {
+  const turns = require('../lib/turns');
+  const tick = () => new Promise((r) => setTimeout(r, 5));
+  const a = path.join(workspace, 'msg-a.c'), b = path.join(workspace, 'msg-b.c');
+  turns.start('ms', 'claude', workspace, 'first message');
+  await tick();
+  turns.noteBefore('ms', 'claude', a, 'A0\n', 'edit'); fs.writeFileSync(a, 'A0\nA1\n'); turns.noteAfter('ms', a, 'A0\nA1\n');
+  await tick();
+  turns.start('ms', 'claude', workspace, 'second message');
+  await tick();
+  turns.noteBefore('ms', 'claude', a, 'A0\nA1\n', 'edit'); fs.writeFileSync(a, 'A2\nA1\n'); turns.noteAfter('ms', a, 'A2\nA1\n');
+  turns.noteBefore('ms', 'claude', b, null, 'shell'); fs.writeFileSync(b, 'B\n'); turns.noteAfter('ms', b, 'B\n');
+
+  const posted = [];
+  let onMessage;
+  calls.panelProvider.resolveWebviewView({
+    webview: { options: {}, html: '', onDidReceiveMessage: (fn) => { onMessage = fn; return disposable; }, postMessage: (m) => { posted.push(m); return Promise.resolve(true); } },
+    onDidChangeVisibleTextEditors: event(), onDidChangeVisibility: event(), onDidDispose: event(), visible: true, badge: undefined,
+  });
+  calls.commands.get('agentReview.refresh')();
+  await onMessage({ type: 'ready' });
+  const cps = posted.filter((m) => m.type === 'state').pop().checkpoints.list;
+  const first = cps.find((c) => c.prompt === 'first message'), second = cps.find((c) => c.prompt === 'second message');
+  assert.ok(first && second);
+
+  const filesOf = async (id) => { await onMessage({ type: 'cpFiles', id }); return posted.filter((m) => m.type === 'cpFiles' && m.id === id).pop().files; };
+  const two = await filesOf(second.id);
+  assert.deepStrictEqual(two.map((x) => [x.name, x.added, x.removed, x.created, x.available]),
+    [['msg-a.c', 1, 1, false, true], ['msg-b.c', 1, 0, true, true]], 'only what that message changed');
+  const one = await filesOf(first.id);
+  assert.deepStrictEqual(one.map((x) => [x.name, x.added, x.removed]), [['msg-a.c', 1, 0]]);
+
+  // Clicking a file: a diff of that message's change alone, both sides read-only (not files on disk).
+  calls.executed.length = 0;
+  await onMessage({ type: 'openCpFile', id: second.id, path: a });
+  const diff = calls.executed.find((c) => c[0] === 'vscode.diff');
+  assert.ok(diff, 'opened');
+  assert.strictEqual(diff[1].scheme, 'agentreview-turn');
+  assert.strictEqual(diff[2].scheme, 'agentreview-turn');
+  assert.match(diff[3], /^msg-a\.c — “second message”$/);
+  const content = (u) => calls.providers['agentreview-turn'].provideTextDocumentContent(u);
+  assert.strictEqual(content(diff[1]), 'A0\nA1\n', 'before the second message, not before the first');
+  assert.strictEqual(content(diff[2]), 'A2\nA1\n');
+
+  // Only files of a shown checkpoint, and only that message's files.
+  calls.executed.length = 0;
+  await onMessage({ type: 'openCpFile', id: first.id, path: b });
+  await onMessage({ type: 'openCpFile', id: 'nope', path: a });
+  assert.ok(!calls.executed.some((c) => c[0] === 'vscode.diff'));
+  assert.deepStrictEqual(await filesOf('nope'), []);
+  assert.strictEqual(content(Uri.file(b).with({ scheme: 'agentreview-turn', query: `${first.id}.after` })), '');
 });
 
 test('when Claude Code rewinds its own edits, the files its shell commands changed since are offered back too', async () => {

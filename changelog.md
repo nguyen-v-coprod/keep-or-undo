@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.4
+
+- **What one message changed:** a row in the Checkpoints list unfolds into the files its message changed, with `+added -removed` for that message alone, and a file opens a read-only diff of that message's change (the Files list shows every pending change from all messages). For this the hooks now also save the content the agent left each file with, next to the content from before the message (the extension updates its copy of the hooks by itself on start). Older messages show their diff when that content can still be found.
+
+## 0.5.3
+
+- **Shorter flash when a file opens as its review:** VS Code opens a file as a plain editor first and the extension swaps it for the review. Since 0.5.2 the swap waited for the next 40 ms check after the editor showed; it now happens the moment VS Code reports the editor.
+
 ## 0.5.2
 
 - **Search results open at the line found:** clicking a result in the Search view (or Go to Definition, a link with a line) on a file with changes to review opened its review at the first change instead. The review now opens where the file was opened. Opened at the top (from the Explorer), it still starts at the first change.

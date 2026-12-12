@@ -19,6 +19,8 @@ const codexHookSetup = require('./hook/codex/setup');
 
 const CONTROLLER_ID = 'keep-or-undo';
 const BASE_SCHEME = 'agentreview-base';
+// One side of what one message changed in one file (the checkpoint list): read-only, never a review.
+const TURN_SCHEME = 'agentreview-turn';
 const MAX_THREADS_PER_FILE = 150;
 const MAX_OLD_LINES_SHOWN = 40;
 const IS_MAC = process.platform === 'darwin';
@@ -78,7 +80,7 @@ const early = new Map();
 const EARLY_MS = 60000;
 let undoChain = Promise.resolve();
 
-let controller, addedDeco, removedDeco, addedMark, removedMark, statusItem, codeLensEmitter, baseProvider, nav;
+let controller, addedDeco, removedDeco, addedMark, removedMark, statusItem, codeLensEmitter, baseProvider, turnProvider, nav;
 const timers = new Map();
 
 function key(h) {
@@ -371,12 +373,17 @@ async function finishRewind(t, mode) {
   if (done.length) restoredMessage(done, fresh.length, label);
 }
 
+// The files of a checkpoint this window shows: all of them for a session working here, else those in scope.
+function turnPaths(t) {
+  return windowSessions.has(t.session) && outsideOn() ? Object.keys(t.files) : Object.keys(t.files).filter((p) => inScope(p));
+}
+
 // The list under the files: this window's checkpoints with file changes, newest first.
 function checkpointsState() {
   if (!checkpointsOn()) return { list: [], redo: null };
   let all = [];
   try { all = turns.list(); } catch { /* none yet */ }
-  const counts = (t) => (windowSessions.has(t.session) && outsideOn() ? Object.keys(t.files) : Object.keys(t.files).filter((p) => inScope(p)));
+  const counts = turnPaths;
   const list = all.filter((t) => counts(t).length).reverse().slice(0, 30).map((t) => ({
     id: t.id, prompt: t.prompt || '(message from before the hook was set up)', at: t.at,
     agent: t.source === 'codex' ? 'Codex' : 'Claude Code',
@@ -384,6 +391,73 @@ function checkpointsState() {
     undone: !!(lastRestore && lastRestore.session === t.session && t.at >= lastRestore.time && t.at < lastRestore.when),
   }));
   return { list, redo: lastRestore ? lastRestore.label : null };
+}
+
+// ---------- what one message changed ----------
+// A checkpoint row unfolds into the files its message changed, with +added -removed, and each opens as a
+// read-only diff of that message's change alone (the review shows every pending change, from all messages).
+// No Keep / Undo there: keeping is about the file as it is now, and undoing one message's change under later
+// ones would be a merge.
+
+function findTurn(id) {
+  if (typeof id !== 'string' || !checkpointsOn()) return null;
+  let all = [];
+  try { all = turns.list(); } catch { return null; }
+  const t = all.find((x) => x.id === id);
+  return t && turnPaths(t).length ? t : null;
+}
+
+// The message's change to one file of a shown checkpoint: { before, after } (see turns.turnFile), or null.
+function turnChange(t, fsPath) {
+  if (!t || !turnPaths(t).includes(fsPath)) return null;
+  return turns.turnFile(t, fsPath, currentText(fsPath));
+}
+
+const turnCounts = new Map(); // `${before hash}|${after hash}` → { added, removed }: a saved content never changes
+function turnFilesState(t) {
+  const paths = turnPaths(t).sort((x, y) => vscode.workspace.asRelativePath(x).localeCompare(vscode.workspace.asRelativePath(y)));
+  const rels = paths.map((p) => vscode.workspace.asRelativePath(p));
+  const names = filesView.displayNames(rels);
+  return paths.map((p, i) => {
+    const f = t.files[p];
+    const change = turnChange(t, p);
+    const available = !!change && change.before !== undefined && change.after !== undefined;
+    let counts = { added: 0, removed: 0 };
+    if (available) {
+      const k = `${f.before}|${f.after}`;
+      counts = turnCounts.get(k) || (() => {
+        let added = 0, removed = 0;
+        for (const h of D.hunksOf(change.before ?? '', change.after ?? '')) { added += h.newLines.length; removed += h.oldLines.length; }
+        const c = { added, removed };
+        if (turnCounts.size > 2000) turnCounts.clear();
+        turnCounts.set(k, c);
+        return c;
+      })();
+    }
+    return {
+      path: p, rel: rels[i], name: names[i], ...counts, available,
+      created: f.before === null, deleted: f.after === null, where: whereOutside(p),
+      icon: filesView.iconFor(path.basename(p)),
+    };
+  });
+}
+
+function turnUri(t, fsPath, side) {
+  return vscode.Uri.file(fsPath).with({ scheme: TURN_SCHEME, query: `${t.id}.${side}` });
+}
+
+async function openTurnFile(id, fsPath) {
+  const t = findTurn(id);
+  const change = turnChange(t, fsPath);
+  if (!change) return;
+  if (change.before === undefined || change.after === undefined) {
+    vscode.window.showInformationMessage(`Keep or Undo: what this message changed in ${path.basename(fsPath)} wasn't saved (a message from before this version, or a file too large). Restore still works.`);
+    return;
+  }
+  const prompt = (t.prompt || 'message').replace(/\s+/g, ' ');
+  const short = prompt.length > 40 ? prompt.slice(0, 39) + '…' : prompt;
+  await vscode.commands.executeCommand('vscode.diff', turnUri(t, fsPath, 'before'), turnUri(t, fsPath, 'after'),
+    `${path.basename(fsPath)} — “${short}”`, { preview: true });
 }
 
 // Recompute one file's changes. The record is kept even when nothing differs: the hook writes it just
@@ -983,9 +1057,10 @@ async function syncTabs() {
       const p = tab.input.uri.fsPath;
       if (!files.has(p) || plainOptOut.has(p) || isDirtyFile(p)) continue;
       const column = group.viewColumn;
-      // The tab can show up before its editor (and the line it was opened at) does: wait for it a little.
+      // The tab can show up before its editor (and the line it was opened at) does: wait for it. Its showing
+      // up runs this again at once (onDidChangeVisibleTextEditors); the timer is only in case it never does.
       const at = openedAt(column, p);
-      if (!at.ready && (tabWaits.get(p) || 0) < MAX_TAB_WAITS) { tabWaits.set(p, (tabWaits.get(p) || 0) + 1); later('tabWait', syncTabs, 40); continue; }
+      if (!at.ready && (tabWaits.get(p) || 0) < MAX_TAB_WAITS) { tabWaits.set(p, (tabWaits.get(p) || 0) + 1); later('tabWait', syncTabs, 60); continue; }
       tabWaits.delete(p);
       await openReview(p, { viewColumn: column, preserveFocus: !group.isActive, selection: at.selection });
       await closeTabIn(column, (tb) => tb.input instanceof vscode.TabInputText && tb.input.uri.fsPath === p);
@@ -1647,6 +1722,13 @@ class FilesPanel {
       case 'redoDecision': await queue(redo); return;
       case 'restoreCheckpoint': if (typeof m.id === 'string') await restoreCheckpoint(m.id); return;
       case 'redoRestore': await redoRestore(); return;
+      case 'cpFiles': {
+        const t = findTurn(m.id);
+        const list = t ? turnFilesState(t) : [];
+        for (const v of this.views) v.webview.postMessage({ type: 'cpFiles', id: m.id, files: list });
+        return;
+      }
+      case 'openCpFile': if (typeof m.path === 'string') await openTurnFile(m.id, m.path); return;
       default:
     }
   }
@@ -1859,6 +1941,16 @@ function activate(context) {
     },
   };
 
+  turnProvider = {
+    provideTextDocumentContent(uri) {
+      const [id, side] = String(uri.query).split('.');
+      const fsPath = uri.with({ scheme: 'file', query: '' }).fsPath;
+      const change = turnChange(findTurn(id), fsPath);
+      const text = change && (side === 'before' ? change.before : change.after);
+      return typeof text === 'string' ? text : '';
+    },
+  };
+
   filesPanel = new FilesPanel();
   // The list goes under Claude Code's chat in the side bar when Claude Code is there to put it under.
   const noteClaudeCode = () => vscode.commands.executeCommand('setContext', 'agentReview.hasClaudeCode', !!vscode.extensions.getExtension('anthropic.claude-code'));
@@ -1867,6 +1959,7 @@ function activate(context) {
   context.subscriptions.push(
     addedDeco, removedDeco, addedMark, removedMark, controller, statusItem, codeLensEmitter,
     vscode.workspace.registerTextDocumentContentProvider(BASE_SCHEME, baseProvider),
+    vscode.workspace.registerTextDocumentContentProvider(TURN_SCHEME, turnProvider),
     vscode.languages.registerCodeLensProvider({ scheme: 'file' }, new Lenses(codeLensEmitter)),
     vscode.window.registerWebviewViewProvider('agentReview.changes', filesPanel),
     vscode.window.registerWebviewViewProvider('agentReview.changesBesideClaude', filesPanel),
@@ -1926,7 +2019,9 @@ function activate(context) {
       later(d.uri.fsPath, () => refreshFileAndRender(d.uri.fsPath));
     }),
     vscode.workspace.onDidCloseTextDocument((d) => { lastText.delete(d.uri.fsPath); }),
-    vscode.window.onDidChangeVisibleTextEditors(() => later('all', renderAll)),
+    // A plain tab waiting for its editor (to know the line it was opened at) is swapped the moment it shows:
+    // every millisecond it stays a plain editor is a visible flash before the review.
+    vscode.window.onDidChangeVisibleTextEditors(() => { if (plainTabWaiting()) syncTabsSoon(0); later('all', renderAll); }),
     vscode.window.onDidChangeActiveTextEditor((ed) => {
       updateContext();
       syncTabsSoon();
